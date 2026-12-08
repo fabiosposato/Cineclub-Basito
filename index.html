@@ -1,0 +1,2082 @@
+<!DOCTYPE html>
+<html lang="it" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Cineclub • Serate Cinema & Voti</title>
+    
+    <!-- PWA & Mobile Meta Tags -->
+    <meta name="theme-color" content="#09090b">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="Cineclub">
+    <link id="pwa-manifest" rel="manifest">
+    <link id="apple-touch-icon" rel="apple-touch-icon">
+
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+                    },
+                    colors: {
+                        cinema: {
+                            950: '#09090b',
+                            900: '#121216',
+                            850: '#18181f',
+                            800: '#22222b',
+                            accent: '#f59e0b',
+                            accentHover: '#d97706',
+                            crimson: '#e11d48'
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+
+    <!-- Google Fonts: Inter -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+
+    <style>
+        body {
+            background-color: #09090b;
+            color: #f4f4f5;
+            -webkit-tap-highlight-color: transparent;
+            overscroll-behavior-y: none;
+        }
+        ::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #121216;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #27272a;
+            border-radius: 9999px;
+        }
+        input[type=range] {
+            -webkit-appearance: none;
+            background: transparent;
+        }
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            height: 24px;
+            width: 24px;
+            border-radius: 50%;
+            background: #f59e0b;
+            cursor: pointer;
+            margin-top: -8px;
+            box-shadow: 0 0 10px rgba(245, 158, 11, 0.5);
+        }
+        input[type=range]::-webkit-slider-runnable-track {
+            width: 100%;
+            height: 8px;
+            cursor: pointer;
+            background: #27272a;
+            border-radius: 9999px;
+        }
+        .safe-bottom {
+            padding-bottom: env(safe-area-inset-bottom, 16px);
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col font-sans antialiased selection:bg-amber-500 selection:text-zinc-950">
+
+    <!-- LOGIN GATE OVERLAY (FIREBASE EMAIL/PASSWORD) -->
+    <div id="login-gate" class="fixed inset-0 z-50 bg-cinema-950 flex items-center justify-center p-4 overflow-y-auto">
+        <div class="w-full max-w-sm bg-cinema-900 border border-zinc-800 rounded-3xl p-6 space-y-5 shadow-2xl">
+            <div class="text-center space-y-2">
+                <div class="w-14 h-14 mx-auto rounded-2xl bg-gradient-to-br from-amber-400 to-rose-600 flex items-center justify-center shadow-lg shadow-amber-500/25">
+                    <svg class="w-7 h-7 text-zinc-950" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                        <rect x="2" y="4" width="20" height="16" rx="3" />
+                        <path d="M7 4v16M17 4v16M2 9h5M17 9h5M2 15h5M17 15h5" />
+                    </svg>
+                </div>
+                <div>
+                    <h1 id="login-club-title" class="text-xl font-extrabold text-white tracking-tight">Cineclub</h1>
+                    <p class="text-xs text-zinc-400">Accesso tramite Firebase Authentication</p>
+                </div>
+            </div>
+
+            <form id="login-form" onsubmit="handleLoginSubmit(event)" class="space-y-3.5">
+                <div>
+                    <label for="login-username" class="block text-xs font-semibold text-zinc-300 mb-1">Il tuo Nome nel Cineclub</label>
+                    <input type="text" id="login-username" required autocomplete="name" placeholder="Es. Marco, Giulia..." class="w-full bg-zinc-800 text-white text-sm font-medium rounded-xl px-3.5 py-2.5 border border-zinc-700 focus:outline-none focus:border-amber-500 transition">
+                    <div id="login-quick-members" class="flex flex-wrap gap-1.5 mt-2"></div>
+                </div>
+
+                <div id="login-email-wrapper" class="hidden">
+                    <label for="login-email" class="block text-xs font-semibold text-zinc-300 mb-1">Email Account Firebase</label>
+                    <input type="email" id="login-email" autocomplete="email" placeholder="es. admin@cineclub.local" class="w-full bg-zinc-800 text-white text-sm rounded-xl px-3.5 py-2.5 border border-zinc-700 focus:outline-none focus:border-amber-500 transition">
+                </div>
+
+                <div>
+                    <label for="login-password" class="block text-xs font-semibold text-zinc-300 mb-1">Password</label>
+                    <div class="relative">
+                        <input type="password" id="login-password" required autocomplete="current-password" placeholder="Inserisci password..." class="w-full bg-zinc-800 text-white text-sm rounded-xl pl-3.5 pr-11 py-2.5 border border-zinc-700 focus:outline-none focus:border-amber-500 transition">
+                        <button type="button" id="toggle-password-visibility-btn" aria-label="Mostra o nascondi password" class="absolute inset-y-0 right-0 z-20 px-3 flex items-center justify-center text-zinc-300 hover:text-white active:text-amber-400 cursor-pointer select-none touch-manipulation">
+                            <svg id="eye-icon-open" class="w-5 h-5 pointer-events-none" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                            </svg>
+                            <svg id="eye-icon-closed" class="w-5 h-5 hidden pointer-events-none" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21" />
+                            </svg>
+                        </button>
+                    </div>
+                </div>
+
+                <div id="login-error-box" class="hidden p-2.5 rounded-xl bg-rose-950/70 border border-rose-800/70 text-rose-300 text-xs font-medium text-center">
+                    Credenziali non valide. Controlla username, password e configurazione Firebase.
+                </div>
+
+                <div class="flex items-center justify-between gap-2 pt-0.5">
+                    <label class="flex items-center gap-2 cursor-pointer select-none touch-manipulation">
+                        <input type="checkbox" id="login-remember" checked class="w-4 h-4 rounded border-zinc-700 bg-zinc-800 text-amber-500 focus:ring-amber-500 focus:ring-offset-0 accent-amber-500">
+                        <span class="text-xs text-zinc-300">Ricorda su questo dispositivo</span>
+                    </label>
+                    <button type="button" id="toggle-admin-email-btn" class="relative z-20 text-xs font-semibold text-amber-400 hover:text-amber-300 px-2.5 py-1.5 rounded-lg hover:bg-amber-500/10 active:bg-amber-500/20 cursor-pointer select-none touch-manipulation transition">
+                        Accesso Admin
+                    </button>
+                </div>
+
+                <button type="submit" id="login-submit-btn" class="w-full py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold text-sm shadow-lg shadow-amber-500/20 transition active:scale-95 touch-manipulation">
+                    Accedi
+                </button>
+
+                <button type="button" id="login-admin-setup-btn" onclick="openCloudModal()" class="hidden w-full py-2 rounded-xl bg-zinc-800/80 hover:bg-zinc-700 text-zinc-300 text-xs font-semibold border border-zinc-700/70 transition">
+                    ☁️ Crea / Gestisci Stanze (Admin)
+                </button>
+            </form>
+        </div>
+    </div>
+
+    <!-- Top App Header -->
+    <header class="sticky top-0 z-30 bg-cinema-950/90 backdrop-blur-md border-b border-zinc-800/80 px-4 py-3">
+        <div class="max-w-2xl mx-auto flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2.5 min-w-0">
+                <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-amber-400 to-rose-600 flex items-center justify-center shadow-lg shadow-amber-500/20 shrink-0">
+                    <svg class="w-5 h-5 text-zinc-950" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                        <rect x="2" y="4" width="20" height="16" rx="3" />
+                        <path d="M7 4v16M17 4v16M2 9h5M17 9h5M2 15h5M17 15h5" />
+                    </svg>
+                </div>
+                <div class="min-w-0">
+                    <h1 id="header-club-name" class="font-bold text-base tracking-tight text-white leading-tight truncate">Cineclub</h1>
+                    <p class="text-[11px] text-zinc-400 flex items-center gap-1.5">
+                        <span id="sync-dot" class="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse shrink-0"></span>
+                        <span id="sync-status" class="truncate">Connessione...</span>
+                    </p>
+                </div>
+            </div>
+
+            <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                <button onclick="logoutUser()" id="header-user-badge" class="px-2.5 py-1.5 rounded-xl bg-zinc-800/90 hover:bg-zinc-700 text-zinc-200 text-xs font-semibold flex items-center gap-1.5 border border-zinc-700/60 transition active:scale-95" title="Esci / Cambia utente">
+                    <span id="header-role-icon" class="text-amber-400">👤</span>
+                    <span id="header-username-text" class="max-w-[75px] truncate">Ospite</span>
+                    <span id="header-role-pill" class="hidden sm:inline-block px-1.5 py-0.2 rounded text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30">Membro</span>
+                    <span class="text-[10px] text-zinc-400 ml-0.5">✕</span>
+                </button>
+                <button onclick="openCloudModal()" id="cloud-header-btn" class="hidden px-2.5 py-1.5 rounded-xl bg-zinc-800/90 hover:bg-zinc-700 text-zinc-300 text-xs font-semibold items-center gap-1.5 border border-zinc-700/60 transition active:scale-95" title="Gestisci Stanze & Cloud">
+                    <span>☁️</span>
+                    <span class="hidden sm:inline">Stanze</span>
+                </button>
+                <button onclick="openInstallModal()" class="px-2.5 py-1.5 rounded-xl bg-zinc-800/90 hover:bg-zinc-700 text-amber-400 text-xs font-semibold flex items-center gap-1.5 border border-zinc-700/60 transition active:scale-95" title="Installa come App">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                    </svg>
+                    <span class="hidden sm:inline">Installa</span>
+                </button>
+                <button onclick="openSettingsModal()" aria-label="Impostazioni Gruppo" class="p-2 rounded-xl bg-zinc-800/90 hover:bg-zinc-700 text-zinc-300 border border-zinc-700/60 transition active:scale-95">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                    </svg>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- Main Content Container -->
+    <main class="flex-1 max-w-2xl w-full mx-auto px-4 pt-4 pb-28">
+        
+        <div id="toast-box" class="fixed top-16 left-1/2 -translate-x-1/2 z-50 hidden px-4 py-2.5 rounded-2xl bg-zinc-800 border border-amber-500/40 text-white text-xs font-medium shadow-2xl flex items-center gap-2 transition-all">
+            <span class="w-2 h-2 rounded-full bg-amber-400"></span>
+            <span id="toast-msg">Salvato!</span>
+        </div>
+
+        <!-- TAB 1: CALENDARIO & TURNI -->
+        <section id="view-calendar" class="space-y-4">
+            <div class="flex items-center justify-between gap-2">
+                <div>
+                    <h2 class="text-lg font-bold text-white">Calendario a Settimane</h2>
+                    <p id="calendar-role-subtitle" class="text-xs text-zinc-400">Turni flessibili: proponi film, aggiorna le note e vota</p>
+                </div>
+                <div id="admin-week-controls" class="hidden items-center gap-1.5 shrink-0">
+                    <select id="generate-weeks-count" class="bg-zinc-800 text-zinc-200 text-xs font-semibold rounded-xl px-2.5 py-2 border border-zinc-700 focus:outline-none focus:border-amber-500">
+                        <option value="1">+1 Sett.</option>
+                        <option value="4">4 Sett.</option>
+                        <option value="6" selected>6 Sett.</option>
+                        <option value="8">8 Sett.</option>
+                    </select>
+                    <button id="add-week-btn" onclick="handleWeekGenerationAction()" class="px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold text-xs shadow-lg shadow-amber-500/20 flex items-center gap-1 transition active:scale-95">
+                        <span>+ Genera</span>
+                    </button>
+                </div>
+            </div>
+
+            <div class="p-3 rounded-2xl bg-cinema-900 border border-zinc-800/80 flex items-center justify-between gap-3">
+                <div class="flex items-center gap-2 text-xs text-zinc-300">
+                    <span class="text-amber-400 font-semibold">Profilo attivo:</span>
+                    <span id="role-info-badge" class="px-2 py-0.5 rounded-md text-[11px] font-bold bg-zinc-800 text-zinc-300 border border-zinc-700">Membro</span>
+                </div>
+                <span id="active-member-chip" class="text-xs font-bold text-white bg-zinc-800/90 px-3 py-1 rounded-xl border border-zinc-700/70">
+                    Ospite
+                </span>
+            </div>
+
+            <div id="weeks-container" class="space-y-3.5">
+                <div class="text-center py-12 text-zinc-500 text-sm">Caricamento calendario...</div>
+            </div>
+        </section>
+
+        <!-- TAB 2: VOTI & GIOCO -->
+        <section id="view-voting" class="hidden space-y-4">
+            <div>
+                <h2 class="text-lg font-bold text-white">Voti & Pagelle</h2>
+                <p class="text-xs text-zinc-400">Dai un voto da 1 a 10 ai film proposti dal gruppo</p>
+            </div>
+
+            <div class="p-4 rounded-2xl bg-cinema-900 border border-zinc-800 space-y-4">
+                <div>
+                    <label class="block text-xs font-semibold text-zinc-400 mb-1.5">Scegli la settimana / film da votare</label>
+                    <select id="vote-week-select" onchange="renderSelectedWeekVoting()" class="w-full bg-zinc-800 text-white text-sm font-medium rounded-xl px-3.5 py-2.5 border border-zinc-700 focus:outline-none focus:border-amber-500">
+                    </select>
+                </div>
+
+                <div id="voting-card-content" class="space-y-4"></div>
+            </div>
+        </section>
+
+        <!-- TAB 3: CLASSIFICA -->
+        <section id="view-leaderboard" class="hidden space-y-5">
+            <div>
+                <h2 class="text-lg font-bold text-white">Classifica & Premi Cineclub</h2>
+                <p class="text-xs text-zinc-400">Statistiche live basate sui voti di tutti i partecipanti</p>
+            </div>
+
+            <div id="fun-stats-grid" class="grid grid-cols-1 sm:grid-cols-3 gap-3"></div>
+
+            <div class="p-4 rounded-2xl bg-cinema-900 border border-zinc-800 space-y-3">
+                <div class="flex items-center justify-between">
+                    <h3 class="text-sm font-bold text-amber-400 flex items-center gap-1.5">
+                        <span>🏆</span> Top Film della Stagione
+                    </h3>
+                    <span class="text-[11px] text-zinc-500">Media voti</span>
+                </div>
+                <div id="top-movies-list" class="space-y-2.5"></div>
+            </div>
+
+            <div class="p-4 rounded-2xl bg-cinema-900 border border-zinc-800 space-y-3">
+                <div class="flex items-center justify-between">
+                    <h3 class="text-sm font-bold text-rose-400 flex items-center gap-1.5">
+                        <span>🎬</span> Miglior Curatore (Chi sceglie meglio)
+                    </h3>
+                    <span class="text-[11px] text-zinc-500">Media film proposti</span>
+                </div>
+                <div id="proposer-ranking-list" class="space-y-2.5"></div>
+            </div>
+        </section>
+
+    </main>
+
+    <!-- Bottom Navigation Bar -->
+    <nav class="fixed bottom-0 inset-x-0 z-30 bg-cinema-950/95 backdrop-blur-lg border-t border-zinc-800/90 safe-bottom">
+        <div class="max-w-2xl mx-auto grid grid-cols-3 gap-1 px-2 pt-2 pb-1">
+            <button onclick="switchTab('calendar')" id="nav-calendar" class="nav-btn flex flex-col items-center justify-center py-1.5 rounded-xl text-amber-400 transition">
+                <svg class="w-5 h-5 mb-0.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
+                    <line x1="16" y1="2" x2="16" y2="6" />
+                    <line x1="8" y1="2" x2="8" y2="6" />
+                    <line x1="3" y1="10" x2="21" y2="10" />
+                </svg>
+                <span class="text-[11px] font-semibold">Calendario</span>
+            </button>
+
+            <button onclick="switchTab('voting')" id="nav-voting" class="nav-btn flex flex-col items-center justify-center py-1.5 rounded-xl text-zinc-400 hover:text-zinc-200 transition">
+                <svg class="w-5 h-5 mb-0.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+                </svg>
+                <span class="text-[11px] font-semibold">Voti & Gioco</span>
+            </button>
+
+            <button onclick="switchTab('leaderboard')" id="nav-leaderboard" class="nav-btn flex flex-col items-center justify-center py-1.5 rounded-xl text-zinc-400 hover:text-zinc-200 transition">
+                <svg class="w-5 h-5 mb-0.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6" />
+                    <path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18" />
+                    <path d="M4 22h16" />
+                    <path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22" />
+                    <path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22" />
+                    <path d="M18 2H6v7a6 6 0 0 0 12 0V2Z" />
+                </svg>
+                <span class="text-[11px] font-semibold">Classifica</span>
+            </button>
+        </div>
+    </nav>
+
+    <!-- MODAL 1: EDIT WEEK / PROPOSE MOVIE -->
+    <div id="edit-week-modal" class="fixed inset-0 z-50 hidden bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+        <div class="bg-cinema-900 border border-zinc-800 w-full max-w-md rounded-t-3xl sm:rounded-3xl p-5 space-y-4 shadow-2xl">
+            <div class="flex items-center justify-between border-b border-zinc-800 pb-3">
+                <div>
+                    <span id="modal-week-badge" class="text-[11px] font-bold uppercase tracking-wider text-amber-400">Settimana 1</span>
+                    <h3 id="modal-week-dates" class="text-base font-bold text-white">7–13 Dicembre</h3>
+                </div>
+                <button onclick="closeModal('edit-week-modal')" class="p-2 rounded-full bg-zinc-800 text-zinc-400 hover:text-white">✕</button>
+            </div>
+
+            <input type="hidden" id="edit-week-id">
+
+            <div class="space-y-3">
+                <div>
+                    <label class="block text-xs font-semibold text-zinc-400 mb-1">A chi tocca proporre (Turno)</label>
+                    <select id="edit-week-proposer" class="w-full bg-zinc-800 text-white text-sm rounded-xl px-3.5 py-2.5 border border-zinc-700 focus:outline-none focus:border-amber-500 disabled:opacity-60"></select>
+                    <p id="proposer-lock-hint" class="hidden text-[11px] text-amber-400/90 mt-1">Solo l'admin può cambiare l'assegnazione del turno.</p>
+                </div>
+
+                <div>
+                    <label class="block text-xs font-semibold text-zinc-400 mb-1">Film proposto</label>
+                    <input type="text" id="edit-week-movie" placeholder="Es. Pulp Fiction, Dune, Parasite..." class="w-full bg-zinc-800 text-white text-sm rounded-xl px-3.5 py-2.5 border border-zinc-700 focus:outline-none focus:border-amber-500">
+                </div>
+
+                <div>
+                    <label class="block text-xs font-semibold text-zinc-400 mb-1">Giorno scelto & Note (per i turnisti)</label>
+                    <input type="text" id="edit-week-notes" placeholder="Es. Giovedì ore 21:00 da me • Pizza" class="w-full bg-zinc-800 text-white text-sm rounded-xl px-3.5 py-2.5 border border-zinc-700 focus:outline-none focus:border-amber-500">
+                </div>
+
+                <div>
+                    <label class="block text-xs font-semibold text-zinc-400 mb-1">Stato della serata</label>
+                    <div class="grid grid-cols-3 gap-2">
+                        <label class="cursor-pointer">
+                            <input type="radio" name="week-status" value="da_proporre" class="peer sr-only">
+                            <div class="text-center py-2 px-2 rounded-xl border border-zinc-700 bg-zinc-800/60 text-xs font-medium text-zinc-300 peer-checked:border-amber-500 peer-checked:bg-amber-500/15 peer-checked:text-amber-400">
+                                Da proporre
+                            </div>
+                        </label>
+                        <label class="cursor-pointer">
+                            <input type="radio" name="week-status" value="in_programma" class="peer sr-only">
+                            <div class="text-center py-2 px-2 rounded-xl border border-zinc-700 bg-zinc-800/60 text-xs font-medium text-zinc-300 peer-checked:border-sky-500 peer-checked:bg-sky-500/15 peer-checked:text-sky-400">
+                                In programma
+                            </div>
+                        </label>
+                        <label class="cursor-pointer">
+                            <input type="radio" name="week-status" value="visto" class="peer sr-only">
+                            <div class="text-center py-2 px-2 rounded-xl border border-zinc-700 bg-zinc-800/60 text-xs font-medium text-zinc-300 peer-checked:border-emerald-500 peer-checked:bg-emerald-500/15 peer-checked:text-emerald-400">
+                                Visto ✓
+                            </div>
+                        </label>
+                    </div>
+                </div>
+            </div>
+
+            <div class="pt-2 flex gap-2">
+                <button id="delete-week-btn" onclick="requestDeleteWeek()" class="px-3.5 py-3 rounded-xl bg-rose-950/60 hover:bg-rose-900/70 text-rose-400 text-xs font-semibold border border-rose-800/50 transition">
+                    Elimina
+                </button>
+                <button onclick="saveWeekEdit()" class="flex-1 py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold text-sm shadow-lg shadow-amber-500/20 transition">
+                    Salva Modifiche
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL 2: INSTALL PWA INSTRUCTIONS -->
+    <div id="install-modal" class="fixed inset-0 z-50 hidden bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+        <div class="bg-cinema-900 border border-zinc-800 w-full max-w-md rounded-t-3xl sm:rounded-3xl p-5 space-y-4 shadow-2xl max-h-[88vh] overflow-y-auto">
+            <div class="flex items-center justify-between border-b border-zinc-800 pb-3">
+                <div class="flex items-center gap-2">
+                    <span class="text-xl">📲</span>
+                    <h3 class="text-base font-bold text-white">Installa come App sul telefono</h3>
+                </div>
+                <button onclick="closeModal('install-modal')" class="p-2 rounded-full bg-zinc-800 text-zinc-400 hover:text-white">✕</button>
+            </div>
+
+            <p class="text-xs text-zinc-300 leading-relaxed">
+                Puoi aggiungere <strong>Cineclub</strong> alla schermata Home del telefono: si aprirà a schermo intero proprio come un'app vera e si aggiornerà in tempo reale per tutti!
+            </p>
+
+            <div id="native-install-container" class="hidden">
+                <button id="native-install-btn" class="w-full py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold text-sm shadow-lg shadow-amber-500/20 transition">
+                    Installa Subito sul Dispositivo
+                </button>
+            </div>
+
+            <div class="p-3.5 rounded-2xl bg-zinc-800/70 border border-zinc-700/70 space-y-2">
+                <div class="flex items-center gap-2 text-white font-bold text-xs">
+                    <span class="px-2 py-0.5 rounded bg-zinc-700 text-zinc-200">iPhone / iPad (iOS)</span>
+                </div>
+                <ol class="text-xs text-zinc-300 space-y-1.5 list-decimal list-inside">
+                    <li>Apri questa pagina usando <strong>Safari</strong>.</li>
+                    <li>Tocca il tasto <strong>Condividi</strong> in basso.</li>
+                    <li>Tocca <strong>"Aggiungi alla schermata Home"</strong> e poi <strong>Aggiungi</strong>.</li>
+                </ol>
+            </div>
+
+            <div class="p-3.5 rounded-2xl bg-zinc-800/70 border border-zinc-700/70 space-y-2">
+                <div class="flex items-center gap-2 text-white font-bold text-xs">
+                    <span class="px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800/60">Android (Chrome)</span>
+                </div>
+                <ol class="text-xs text-zinc-300 space-y-1.5 list-decimal list-inside">
+                    <li>Apri il link in <strong>Google Chrome</strong>.</li>
+                    <li>Tocca i <strong>tre puntini (⋮)</strong> in alto a destra.</li>
+                    <li>Seleziona <strong>"Installa app"</strong> oppure <strong>"Aggiungi a schermata Home"</strong>.</li>
+                </ol>
+            </div>
+
+            <div class="pt-1">
+                <label class="block text-[11px] font-semibold text-zinc-400 mb-1">Link da mandare nel gruppo WhatsApp:</label>
+                <div class="flex gap-2">
+                    <input type="text" id="share-url-input" readonly class="flex-1 bg-zinc-950 text-zinc-400 text-xs rounded-xl px-3 py-2 border border-zinc-800 focus:outline-none">
+                    <button onclick="copyShareUrl()" class="px-3.5 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-amber-400 text-xs font-bold border border-zinc-700">
+                        Copia
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL 2B: CLOUD SYNC CONFIGURATION -->
+    <div id="cloud-modal" class="fixed inset-0 z-50 hidden bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+        <div class="bg-cinema-900 border border-zinc-800 w-full max-w-md rounded-t-3xl sm:rounded-3xl p-5 space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto">
+            <div class="flex items-center justify-between border-b border-zinc-800 pb-3">
+                <div class="flex items-center gap-2">
+                    <span class="text-xl">☁️</span>
+                    <h3 class="text-base font-bold text-white">Sincronizzazione Gruppo (Cloud)</h3>
+                </div>
+                <button onclick="closeModal('cloud-modal')" class="p-2 rounded-full bg-zinc-800 text-zinc-400 hover:text-white">✕</button>
+            </div>
+
+            <div id="cloud-status-banner" class="p-3 rounded-2xl bg-zinc-800/70 border border-zinc-700/70 text-xs text-zinc-300 leading-relaxed">
+                Collega il tuo progetto <strong>Firebase</strong> per creare o gestire le stanze e usare il login <strong>Email/Password</strong>.
+            </div>
+
+            <div id="admin-rooms-directory-box" class="hidden p-3 rounded-2xl bg-zinc-950/70 border border-zinc-800 space-y-2">
+                <div class="flex items-center justify-between">
+                    <span class="text-[11px] font-bold uppercase tracking-wider text-amber-400">Stanze Esistenti su Firebase</span>
+                    <button type="button" onclick="refreshKnownRoomsList()" class="text-[11px] font-semibold text-zinc-400 hover:text-amber-300 transition">
+                        ↻ Aggiorna
+                    </button>
+                </div>
+                <div id="admin-rooms-list" class="space-y-1.5 max-h-40 overflow-y-auto pr-0.5"></div>
+            </div>
+
+            <div class="space-y-3">
+                <div>
+                    <label class="block text-xs font-semibold text-zinc-400 mb-1">Codice Stanza / Gruppo (nuova o esistente)</label>
+                    <input type="text" id="cloud-room-id" placeholder="es. cineclub-amici-2026" class="w-full bg-zinc-800 text-white text-sm rounded-xl px-3.5 py-2 border border-zinc-700 focus:outline-none focus:border-amber-500">
+                    <p class="text-[11px] text-zinc-500 mt-1">Una volta condiviso il link della stanza, i membri accedono solo a questa sala senza configurazione.</p>
+                </div>
+
+                <div>
+                    <label class="block text-xs font-semibold text-zinc-400 mb-1">Configurazione Firebase (incolla l'oggetto JSON o JS)</label>
+                    <textarea id="cloud-firebase-json" rows="5" placeholder='{"apiKey": "AIza...", "authDomain": "...", "projectId": "...", "storageBucket": "...", "messagingSenderId": "...", "appId": "..."}' class="w-full bg-zinc-950 text-zinc-200 font-mono text-xs rounded-xl p-3 border border-zinc-700 focus:outline-none focus:border-amber-500"></textarea>
+                </div>
+
+                <details class="p-3 rounded-2xl bg-zinc-800/40 border border-zinc-800 text-xs text-zinc-400 space-y-1.5">
+                    <summary class="font-semibold text-zinc-200 cursor-pointer">Configurazione Firebase Email/Password + Firestore</summary>
+                    <ol class="list-decimal list-inside space-y-1 pt-1.5 text-[11px] leading-relaxed">
+                        <li>Su <strong>console.firebase.google.com</strong> apri <strong>Build → Authentication</strong> e abilita <strong>Email/Password</strong>.</li>
+                        <li>In <strong>Authentication → Users</strong> aggiungi l'email e la password degli account (es. la tua email admin e quelle dei membri).</li>
+                        <li>In <strong>Build → Firestore Database → Regole</strong> imposta:
+                            <pre class="mt-1 p-2 rounded-lg bg-zinc-950 text-amber-300 font-mono text-[10px] overflow-x-auto">rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /artifacts/{appId}/public/data/{document=**} {
+      allow read, write: if request.auth != null;
+    }
+  }
+}</pre>
+                        </li>
+                        <li>Copia <code>firebaseConfig</code> dalle <strong>Impostazioni progetto</strong> (Web <code>&lt;/&gt;</code>) e incollalo qui sopra.</li>
+                    </ol>
+                </details>
+
+                <div class="flex gap-2 pt-1">
+                    <button onclick="disconnectCloudConfig()" class="px-3 py-2.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-400 text-xs font-semibold border border-zinc-700">
+                        Scollega
+                    </button>
+                    <button onclick="saveCloudConfig()" class="flex-1 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold text-sm shadow-lg shadow-amber-500/20 transition">
+                        Connetti & Sincronizza
+                    </button>
+                </div>
+
+                <div id="cloud-magic-link-box" class="hidden pt-2 border-t border-zinc-800 space-y-1.5">
+                    <label class="block text-[11px] font-bold text-emerald-400">Link Stanza per Membri (login semplice):</label>
+                    <p class="text-[11px] text-zinc-400">Invia questo link ai membri: apre direttamente la login semplice della stanza senza mostrare configurazioni.</p>
+                    <div class="flex gap-2">
+                        <input type="text" id="magic-share-url" readonly class="flex-1 bg-zinc-950 text-zinc-300 text-xs rounded-xl px-3 py-2 border border-zinc-800">
+                        <button onclick="copyMagicUrl()" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold">
+                            Copia Link
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL 3: GROUP SETTINGS & RESET -->
+    <div id="settings-modal" class="fixed inset-0 z-50 hidden bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+        <div class="bg-cinema-900 border border-zinc-800 w-full max-w-md rounded-t-3xl sm:rounded-3xl p-5 space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto">
+            <div class="flex items-center justify-between border-b border-zinc-800 pb-3">
+                <div>
+                    <h3 class="text-base font-bold text-white">Configura Gruppo & Ruoli</h3>
+                    <p id="settings-role-status" class="text-[11px] text-zinc-400">Gestione partecipanti e permessi admin</p>
+                </div>
+                <button onclick="closeModal('settings-modal')" class="p-2 rounded-full bg-zinc-800 text-zinc-400 hover:text-white">✕</button>
+            </div>
+
+            <div id="admin-only-settings-panel" class="space-y-3">
+                <div>
+                    <label class="block text-xs font-semibold text-zinc-400 mb-1">Nome del Cineclub</label>
+                    <input type="text" id="settings-club-name" placeholder="Es. Cineclub del Giovedì" class="w-full bg-zinc-800 text-white text-sm rounded-xl px-3.5 py-2.5 border border-zinc-700 focus:outline-none focus:border-amber-500">
+                </div>
+
+                <div>
+                    <label class="block text-xs font-semibold text-zinc-400 mb-1">Email Admin del Cineclub</label>
+                    <input type="email" id="settings-admin-email" placeholder="Es. admin@cineclub.local" class="w-full bg-zinc-800 text-white text-sm rounded-xl px-3.5 py-2.5 border border-zinc-700 focus:outline-none focus:border-amber-500">
+                    <p class="text-[11px] text-zinc-500 mt-1">Chi accede con questa email su Firebase ha pieni poteri di amministrazione su turni, settimane e impostazioni.</p>
+                </div>
+
+                <div>
+                    <label class="block text-xs font-semibold text-zinc-400 mb-1">Partecipanti (uno per riga o separati da virgola)</label>
+                    <textarea id="settings-members" rows="3" placeholder="Marco, Giulia, Luca, Sara" class="w-full bg-zinc-800 text-white text-sm rounded-xl px-3.5 py-2.5 border border-zinc-700 focus:outline-none focus:border-amber-500"></textarea>
+                    <p class="text-[11px] text-zinc-500 mt-1">L'ordine dei nomi determina la rotazione automatica delle settimane.</p>
+                </div>
+
+                <button onclick="saveGroupSettings()" class="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold text-sm transition">
+                    Salva Impostazioni Gruppo
+                </button>
+
+                <div class="border-t border-zinc-800 pt-4 space-y-2.5">
+                    <h4 class="text-xs font-bold text-zinc-300 uppercase tracking-wider">Backup & Ripristino Dati Stanza (Admin)</h4>
+                    <p class="text-[11px] text-zinc-400">Esporta un file JSON con profili, settimane, film, note e voti di questa stanza oppure ripristina un backup.</p>
+                    <div class="flex gap-2">
+                        <button type="button" onclick="exportRoomBackupJson()" class="flex-1 py-2.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-emerald-400 text-xs font-bold border border-zinc-700 transition">
+                            ⬇️ Esporta JSON
+                        </button>
+                        <button type="button" onclick="triggerImportRoomBackupJson()" class="flex-1 py-2.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-sky-400 text-xs font-bold border border-zinc-700 transition">
+                            ⬆️ Importa JSON
+                        </button>
+                        <input type="file" id="import-backup-file-input" accept="application/json,.json" onchange="handleImportRoomBackupFile(event)" class="hidden">
+                    </div>
+                </div>
+
+                <div class="border-t border-zinc-800 pt-4 space-y-2.5">
+                    <h4 class="text-xs font-bold text-zinc-300 uppercase tracking-wider">Generatore Rapido Calendario (Admin)</h4>
+                    <p class="text-[11px] text-zinc-400">Ricrea le prossime settimane in sequenza assegnando i turni in automatico ai membri sopra.</p>
+                    <div class="flex gap-2">
+                        <button onclick="confirmRegenerateSchedule()" class="flex-1 py-2.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-amber-400 text-xs font-bold border border-zinc-700 transition">
+                            Rigenera Serie Settimane
+                        </button>
+                        <button onclick="confirmLoadDemoData()" class="py-2.5 px-3 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs font-semibold border border-zinc-700 transition">
+                            Ripristina Demo
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <div id="member-readonly-settings-panel" class="hidden p-4 rounded-2xl bg-zinc-800/60 border border-zinc-700/70 space-y-2.5 text-xs text-zinc-300">
+                <div class="font-bold text-amber-400">Modalità Membro</div>
+                <p class="leading-relaxed text-zinc-400">
+                    Puoi proporre film, aggiornare le note delle serate e dare i tuoi voti. La stanza, l'assegnazione dei turni, la gestione utenti e la cancellazione delle settimane sono gestite dall'<strong>Admin</strong> (<span id="readonly-admin-display" class="text-zinc-200 font-semibold">non impostato</span>).
+                </p>
+                <div class="pt-1">
+                    <span class="text-[11px] text-zinc-400">Partecipanti attuali: </span>
+                    <span id="readonly-members-display" class="text-[11px] font-semibold text-zinc-200"></span>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- CONFIRMATION MODAL -->
+    <div id="confirm-modal" class="fixed inset-0 z-50 hidden bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-cinema-900 border border-zinc-700 w-full max-w-sm rounded-3xl p-5 space-y-4 shadow-2xl">
+            <h3 id="confirm-title" class="text-base font-bold text-white">Sei sicuro?</h3>
+            <p id="confirm-desc" class="text-xs text-zinc-300 leading-relaxed">Questa azione sovrascriverà i dati attuali.</p>
+            <div class="flex gap-2 pt-1">
+                <button onclick="closeModal('confirm-modal')" class="flex-1 py-2.5 rounded-xl bg-zinc-800 text-zinc-300 text-xs font-semibold">Annulla</button>
+                <button id="confirm-action-btn" class="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold">Conferma</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- PWA Manifest & Icon Generator Script -->
+    <script>
+        (function setupPWA() {
+            const svgIcon = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#fbbf24"/><stop offset="100%" stop-color="#e11d48"/></linearGradient></defs><rect width="512" height="512" rx="112" fill="#09090b"/><rect x="48" y="48" width="416" height="416" rx="88" fill="url(#g)"/><rect x="116" y="136" width="280" height="240" rx="32" fill="none" stroke="#09090b" stroke-width="28"/><path d="M180 136v240M332 136v240M116 204h64M332 204h64M116 308h64M332 308h64" stroke="#09090b" stroke-width="24"/></svg>`;
+            const iconUrl = 'data:image/svg+xml;base64,' + btoa(svgIcon);
+            document.getElementById('apple-touch-icon').href = iconUrl;
+
+            const manifest = {
+                name: "Cineclub • Serate Cinema & Voti",
+                short_name: "Cineclub",
+                description: "Calendario turni settimanali, proposte film e voti del gruppo.",
+                start_url: window.location.href,
+                display: "standalone",
+                background_color: "#09090b",
+                theme_color: "#09090b",
+                orientation: "portrait",
+                icons: [
+                    { src: iconUrl, sizes: "192x192", type: "image/svg+xml", purpose: "any maskable" },
+                    { src: iconUrl, sizes: "512x512", type: "image/svg+xml", purpose: "any maskable" }
+                ]
+            };
+            const blob = new Blob([JSON.stringify(manifest)], { type: 'application/json' });
+            document.getElementById('pwa-manifest').href = URL.createObjectURL(blob);
+
+            let deferredPrompt;
+            window.addEventListener('beforeinstallprompt', (e) => {
+                e.preventDefault();
+                deferredPrompt = e;
+                const container = document.getElementById('native-install-container');
+                const btn = document.getElementById('native-install-btn');
+                if (container && btn) {
+                    container.classList.remove('hidden');
+                    btn.onclick = async () => {
+                        deferredPrompt.prompt();
+                        const { outcome } = await deferredPrompt.userChoice;
+                        if (outcome === 'accepted') {
+                            container.classList.add('hidden');
+                        }
+                        deferredPrompt = null;
+                    };
+                }
+            });
+        })();
+    </script>
+
+    <!-- Firebase & Application Logic -->
+    <script type="module">
+        import { initializeApp, deleteApp, getApps } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import {
+            getAuth,
+            signInWithEmailAndPassword,
+            signOut,
+            onAuthStateChanged
+        } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, getDocs, collection, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        const PROFILE_STORAGE_KEY = "cineclub_member_profile_v1";
+        const DEFAULT_BASE_USER_EMAIL = "iobasito@cineclub.local";
+        const envAppId = typeof __app_id !== 'undefined' ? __app_id : null;
+        const envFirebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : null;
+
+        const USER_HARDCODED_CONFIG = null;
+
+        let db = null;
+        let auth = null;
+        let currentUser = null;
+        let sharedDocRef = null;
+        let unsubscribeSnapshot = null;
+        let unsubscribeAuth = null;
+        let activeCloudSettings = null;
+        let knownRooms = [];
+
+        let appState = {
+            clubName: "Cineclub del Gruppo",
+            adminEmail: "",
+            members: ["Marco", "Giulia", "Luca", "Sara"],
+            weeks: []
+        };
+        let activeMemberName = "";
+        let isAuthenticatedSession = false;
+        let selectedVoteWeekId = null;
+
+        function normalizeEmail(email) {
+            return (email || "").trim().toLowerCase();
+        }
+
+        function getConfiguredAdminEmail() {
+            return normalizeEmail(appState.adminEmail);
+        }
+
+        function sanitizeRoomId(rawRoomId) {
+            return (rawRoomId || 'cineclub-main').trim().replace(/[^a-zA-Z0-9_-]/g, '_') || 'cineclub-main';
+        }
+
+        // Ruolo Admin verificato tramite l'email autenticata su Firebase salvata nello stato Firestore
+        function isCurrentUserAdmin() {
+            const loggedEmail = normalizeEmail(currentUser?.email);
+            const configuredAdmin = getConfiguredAdminEmail();
+            if (!loggedEmail || !configuredAdmin) return false;
+            return loggedEmail === configuredAdmin;
+        }
+
+        function hasRoomLinkInUrl() {
+            const hash = window.location.hash || "";
+            return /cloud=[A-Za-z0-9+/=_-]+/.test(hash);
+        }
+
+        async function registerRoomInRegistry(safeRoomId, clubName) {
+            if (!db || !currentUser || !safeRoomId) return;
+            try {
+                const registryDocRef = doc(db, 'artifacts', 'cineclub_global_registry', 'public', 'data', 'rooms_index', safeRoomId);
+                await setDoc(registryDocRef, {
+                    roomId: safeRoomId,
+                    clubName: clubName || safeRoomId,
+                    adminEmail: getConfiguredAdminEmail() || normalizeEmail(currentUser?.email) || "",
+                    updatedAt: new Date().toISOString()
+                }, { merge: true });
+            } catch (err) {
+                console.warn("Impossibile aggiornare l'indice delle stanze:", err);
+            }
+        }
+
+        async function loadKnownRooms() {
+            if (!db || !currentUser || !isCurrentUserAdmin()) {
+                knownRooms = [];
+                renderAdminRoomsDirectory();
+                return [];
+            }
+            try {
+                const registryColRef = collection(db, 'artifacts', 'cineclub_global_registry', 'public', 'data', 'rooms_index');
+                const snap = await getDocs(registryColRef);
+                const list = [];
+                snap.forEach((docSnap) => {
+                    const d = docSnap.data() || {};
+                    const rId = sanitizeRoomId(d.roomId || docSnap.id);
+                    list.push({
+                        roomId: rId,
+                        clubName: d.clubName || rId,
+                        updatedAt: d.updatedAt || ""
+                    });
+                });
+                const currentId = sanitizeRoomId(activeCloudSettings?.roomId);
+                if (currentId && !list.some(item => item.roomId === currentId)) {
+                    list.push({
+                        roomId: currentId,
+                        clubName: appState.clubName || currentId,
+                        updatedAt: ""
+                    });
+                }
+                list.sort((a, b) => (b.updatedAt || "").localeCompare(a.updatedAt || ""));
+                knownRooms = list;
+                renderAdminRoomsDirectory();
+                return list;
+            } catch (err) {
+                console.warn("Errore lettura stanze esistenti:", err);
+                knownRooms = [];
+                renderAdminRoomsDirectory();
+                return [];
+            }
+        }
+
+        function renderAdminRoomsDirectory() {
+            const box = document.getElementById('admin-rooms-directory-box');
+            const listEl = document.getElementById('admin-rooms-list');
+            if (!box || !listEl) return;
+
+            const admin = isCurrentUserAdmin();
+            box.classList.toggle('hidden', !(admin && db && currentUser));
+            if (!admin) return;
+
+            const activeId = sanitizeRoomId(activeCloudSettings?.roomId);
+            if (!knownRooms || knownRooms.length === 0) {
+                listEl.innerHTML = `<div class="text-[11px] text-zinc-500 italic">Nessuna altra stanza trovata finora.</div>`;
+                return;
+            }
+
+            listEl.innerHTML = knownRooms.map(room => {
+                const isCurrent = room.roomId === activeId;
+                return `
+                    <div class="p-2.5 rounded-xl ${isCurrent ? 'bg-amber-500/15 border border-amber-500/40' : 'bg-zinc-900/90 border border-zinc-800'} flex items-center justify-between gap-2">
+                        <div class="min-w-0">
+                            <div class="text-xs font-bold text-white truncate flex items-center gap-1.5">
+                                <span>${escapeHtml(room.clubName)}</span>
+                                ${isCurrent ? '<span class="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[10px]">Attiva</span>' : ''}
+                            </div>
+                            <div class="text-[10px] font-mono text-zinc-400 truncate">ID: ${escapeHtml(room.roomId)}</div>
+                        </div>
+                        <button type="button" onclick="selectAdminRoom('${escapeHtml(room.roomId)}')"
+                            class="px-2.5 py-1.5 rounded-lg ${isCurrent ? 'bg-zinc-800 text-amber-300 border border-amber-500/30' : 'bg-amber-500 hover:bg-amber-400 text-zinc-950'} text-[11px] font-bold shrink-0 transition">
+                            ${isCurrent ? 'Aperta' : 'Modifica'}
+                        </button>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        window.refreshKnownRoomsList = async function() {
+            await loadKnownRooms();
+            showToast("Elenco stanze aggiornato");
+        };
+
+        window.selectAdminRoom = async function(targetRoomId) {
+            if (!isCurrentUserAdmin()) {
+                showToast("Solo l'admin può cambiare o selezionare un'altra stanza.");
+                return;
+            }
+            const cleanId = sanitizeRoomId(targetRoomId);
+            if (!activeCloudSettings || !activeCloudSettings.config) return;
+
+            const nextSettings = {
+                config: activeCloudSettings.config,
+                roomId: cleanId
+            };
+            saveSessionCache(nextSettings);
+            document.getElementById('cloud-room-id').value = cleanId;
+            await connectToFirebase(nextSettings);
+            updateShareUrls();
+            showToast(`Passato alla stanza "${cleanId}"`);
+        };
+
+        function getSavedMemberProfile() {
+            try {
+                const raw = localStorage.getItem(PROFILE_STORAGE_KEY);
+                return raw ? JSON.parse(raw) : null;
+            } catch (e) {
+                return null;
+            }
+        }
+
+        function saveMemberProfile(username, email, remember) {
+            try {
+                if (remember) {
+                    localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify({ username, email: email || DEFAULT_BASE_USER_EMAIL }));
+                } else {
+                    localStorage.removeItem(PROFILE_STORAGE_KEY);
+                }
+            } catch (e) {}
+        }
+
+        function clearMemberProfile() {
+            try {
+                localStorage.removeItem(PROFILE_STORAGE_KEY);
+            } catch (e) {}
+        }
+
+        function updateLoginGateUI() {
+            const gate = document.getElementById('login-gate');
+            const clubTitle = document.getElementById('login-club-title');
+            const quickBox = document.getElementById('login-quick-members');
+            const adminSetupBtn = document.getElementById('login-admin-setup-btn');
+            const emailWrapper = document.getElementById('login-email-wrapper');
+            const toggleAdminBtn = document.getElementById('toggle-admin-email-btn');
+
+            if (clubTitle) clubTitle.textContent = appState.clubName || "Cineclub";
+
+            if (quickBox && Array.isArray(appState.members)) {
+                quickBox.innerHTML = appState.members.map(m => `
+                    <button type="button" onclick="selectQuickLoginMember('${escapeHtml(m)}')"
+                        class="px-2.5 py-1 rounded-lg bg-zinc-800/90 hover:bg-zinc-700 text-zinc-300 hover:text-amber-400 text-[11px] font-semibold border border-zinc-700/70 transition">
+                        ${escapeHtml(m)}
+                    </button>
+                `).join('');
+            }
+
+            // Se l'utente ha aperto un link stanza dedicato o non è ancora connesso come admin, mostra login semplice per i membri
+            const isRoomInvitationLink = hasRoomLinkInUrl();
+            const canShowAdminSetup = isCurrentUserAdmin() || (!isRoomInvitationLink && !activeCloudSettings) || Boolean(activeCloudSettings);
+            if (adminSetupBtn) {
+                adminSetupBtn.classList.toggle('hidden', !canShowAdminSetup);
+            }
+            if (isRoomInvitationLink && !isCurrentUserAdmin() && emailWrapper && toggleAdminBtn) {
+                const emailInput = document.getElementById('login-email');
+                const hasCustomEmail = Boolean(emailInput && emailInput.value.trim());
+                if (!hasCustomEmail) {
+                    emailWrapper.classList.add('hidden');
+                    toggleAdminBtn.textContent = "Accesso Admin";
+                }
+            }
+        }
+
+        window.handleLoginSubmit = async function(event) {
+            event.preventDefault();
+            const usernameInput = document.getElementById('login-username');
+            const emailInput = document.getElementById('login-email');
+            const passwordInput = document.getElementById('login-password');
+            const rememberCheckbox = document.getElementById('login-remember');
+            const errorBox = document.getElementById('login-error-box');
+            const submitBtn = document.getElementById('login-submit-btn');
+
+            const username = usernameInput.value.trim();
+            const customEmail = normalizeEmail(emailInput?.value);
+            const email = customEmail || DEFAULT_BASE_USER_EMAIL;
+            const password = passwordInput.value;
+            const remember = rememberCheckbox ? rememberCheckbox.checked : true;
+
+            if (!username || !password) return;
+
+            if (!auth) {
+                errorBox.textContent = "Collega prima Firebase da 'Configura Firebase / Stanza' per accedere.";
+                errorBox.classList.remove('hidden');
+                return;
+            }
+
+            errorBox.classList.add('hidden');
+            submitBtn.disabled = true;
+            submitBtn.textContent = "Accesso in corso...";
+
+            try {
+                const cred = await signInWithEmailAndPassword(auth, email, password);
+                currentUser = cred.user;
+                saveMemberProfile(username, customEmail ? email : DEFAULT_BASE_USER_EMAIL, remember);
+                passwordInput.value = '';
+                isAuthenticatedSession = true;
+                await syncMemberName(username, true);
+            } catch (err) {
+                console.error("Errore login Firebase:", err);
+                errorBox.textContent = "Username, email o password non validi (oppure metodo Email/Password non abilitato su Firebase).";
+                errorBox.classList.remove('hidden');
+            } finally {
+                submitBtn.disabled = false;
+                submitBtn.textContent = "Accedi";
+            }
+        };
+
+        window.logoutUser = async function() {
+            clearMemberProfile();
+            isAuthenticatedSession = false;
+            if (auth && currentUser) {
+                try {
+                    await signOut(auth);
+                } catch (e) {
+                    console.warn("Errore signOut:", e);
+                }
+            }
+            const saved = getSavedMemberProfile();
+            const pwdInput = document.getElementById('login-password');
+            const userInput = document.getElementById('login-username');
+            const emailInput = document.getElementById('login-email');
+            if (pwdInput) pwdInput.value = '';
+            if (userInput && activeMemberName) userInput.value = activeMemberName;
+            if (emailInput && saved?.email) emailInput.value = saved.email;
+            updateLoginGateUI();
+            renderAll();
+            showToast("Disconnesso da Firebase.");
+        };
+
+        function resolveCloudSettings() {
+            try {
+                const hash = window.location.hash || "";
+                const match = hash.match(/cloud=([A-Za-z0-9+/=_-]+)/);
+                if (match && match[1]) {
+                    const decoded = JSON.parse(atob(match[1].replace(/-/g, '+').replace(/_/g, '/')));
+                    if (decoded && decoded.config && decoded.config.apiKey && decoded.config.projectId) {
+                        const settings = {
+                            config: decoded.config,
+                            roomId: decoded.roomId || 'cineclub-main'
+                        };
+                        saveSessionCache(settings);
+                        return settings;
+                    }
+                }
+            } catch (e) {
+                console.warn("Parametro cloud nell'URL non valido:", e);
+            }
+
+            try {
+                if (window.name && window.name.startsWith('CINECLUB_CLOUD:')) {
+                    const parsed = JSON.parse(window.name.slice('CINECLUB_CLOUD:'.length));
+                    if (parsed && parsed.config && parsed.config.apiKey) {
+                        return parsed;
+                    }
+                }
+            } catch (e) {}
+
+            if (USER_HARDCODED_CONFIG && USER_HARDCODED_CONFIG.apiKey) {
+                return { config: USER_HARDCODED_CONFIG, roomId: 'cineclub-main' };
+            }
+
+            if (envFirebaseConfig && envFirebaseConfig.apiKey) {
+                return { config: envFirebaseConfig, roomId: envAppId || 'cineclub-default-app' };
+            }
+
+            return null;
+        }
+
+        function saveSessionCache(settings) {
+            try {
+                if (settings) {
+                    window.name = 'CINECLUB_CLOUD:' + JSON.stringify(settings);
+                } else {
+                    window.name = '';
+                }
+            } catch (e) {}
+        }
+
+        function buildMagicShareUrl() {
+            const baseUrl = window.location.href.split('#')[0];
+            if (!activeCloudSettings || !activeCloudSettings.config || envFirebaseConfig) {
+                return baseUrl;
+            }
+            const payload = btoa(JSON.stringify({
+                config: activeCloudSettings.config,
+                roomId: activeCloudSettings.roomId
+            })).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+            return `${baseUrl}#cloud=${payload}`;
+        }
+
+        const ITALIAN_MONTHS = ["Gen", "Feb", "Mar", "Apr", "Mag", "Giu", "Lug", "Ago", "Set", "Ott", "Nov", "Dic"];
+
+        function getMonday(d) {
+            const date = new Date(d);
+            const day = date.getDay();
+            const diff = date.getDate() - day + (day === 0 ? -6 : 1);
+            date.setDate(diff);
+            date.setHours(0, 0, 0, 0);
+            return date;
+        }
+
+        function formatWeekRange(mondayDate) {
+            const sunday = new Date(mondayDate);
+            sunday.setDate(mondayDate.getDate() + 6);
+            const d1 = mondayDate.getDate();
+            const m1 = ITALIAN_MONTHS[mondayDate.getMonth()];
+            const d2 = sunday.getDate();
+            const m2 = ITALIAN_MONTHS[sunday.getMonth()];
+            if (m1 === m2) {
+                return `${d1}–${d2} ${m1}`;
+            }
+            return `${d1} ${m1} – ${d2} ${m2}`;
+        }
+
+        function buildWeeksBatch(membersList, count, startMonday = null, startIndex = 0) {
+            const baseMonday = startMonday ? getMonday(startMonday) : getMonday(new Date());
+            const weeks = [];
+            for (let i = 0; i < count; i++) {
+                const wkStart = new Date(baseMonday);
+                wkStart.setDate(baseMonday.getDate() + i * 7);
+                const proposer = membersList[(startIndex + i) % membersList.length] || "Da assegnare";
+                weeks.push({
+                    id: `week_${Date.now()}_${startIndex + i}_${Math.random().toString(36).slice(2, 6)}`,
+                    weekNumber: startIndex + i + 1,
+                    startDateISO: wkStart.toISOString(),
+                    dateLabel: formatWeekRange(wkStart),
+                    proposer,
+                    movieTitle: "",
+                    notes: "",
+                    status: "da_proporre",
+                    ratings: {}
+                });
+            }
+            return weeks;
+        }
+
+        function createDefaultSeedData(membersList = ["Marco", "Giulia", "Luca", "Sara"], adminEmail = "") {
+            const weeks = buildWeeksBatch(membersList, 6, new Date(), 0);
+            if (weeks[0]) {
+                weeks[0].movieTitle = "Prisoners";
+                weeks[0].notes = "Giovedì ore 21:00 da me • Popcorn pronti";
+                weeks[0].status = "visto";
+                weeks[0].ratings = {};
+                if (membersList[0]) weeks[0].ratings[membersList[0]] = { score: 8.5, comment: "Tensione altissima fino all'ultimo!" };
+                if (membersList[1]) weeks[0].ratings[membersList[1]] = { score: 9.0, comment: "Capolavoro assoluto di Villeneuve." };
+                if (membersList[2]) weeks[0].ratings[membersList[2]] = { score: 8.0, comment: "Un po' lungo ma bellissimo." };
+                if (membersList[3]) weeks[0].ratings[membersList[3]] = { score: 8.5, comment: "Ottima scelta per iniziare!" };
+            }
+            if (weeks[1]) {
+                weeks[1].movieTitle = "Parasite";
+                weeks[1].notes = "Mercoledì o Venerdì (chi ha i turni scriva su WhatsApp)";
+                weeks[1].status = "in_programma";
+            }
+            return weeks;
+        }
+
+        async function persistState(newState, showToastMsg = "Salvato per tutto il gruppo!") {
+            appState = newState;
+            renderAll();
+            if (db && currentUser && sharedDocRef) {
+                try {
+                    await setDoc(sharedDocRef, appState);
+                    if (showToastMsg) showToast(showToastMsg);
+                } catch (err) {
+                    console.error("Errore salvataggio Firestore:", err);
+                    showToast("Errore permessi/rete Firebase: controlla le regole Firestore");
+                }
+            } else if (showToastMsg) {
+                showToast(showToastMsg + " (solo sessione locale)");
+            }
+        }
+
+        function attachFirestoreListener(safeRoomId) {
+            if (unsubscribeSnapshot) {
+                unsubscribeSnapshot();
+                unsubscribeSnapshot = null;
+            }
+            if (!db || !currentUser) return;
+
+            sharedDocRef = doc(db, 'artifacts', safeRoomId, 'public', 'data', 'cineclub_state', 'main_club');
+
+            unsubscribeSnapshot = onSnapshot(sharedDocRef, async (snapshot) => {
+                if (snapshot.exists()) {
+                    const data = snapshot.data();
+                    const fallbackAdmin = normalizeEmail(data.adminEmail) || normalizeEmail(currentUser?.email) || "";
+                    appState = {
+                        clubName: data.clubName || "Cineclub",
+                        adminEmail: fallbackAdmin,
+                        members: Array.isArray(data.members) && data.members.length > 0 ? data.members : ["Marco", "Giulia", "Luca", "Sara"],
+                        weeks: Array.isArray(data.weeks) ? data.weeks : []
+                    };
+                    if (!data.adminEmail && fallbackAdmin) {
+                        await setDoc(sharedDocRef, appState);
+                    }
+                    await registerRoomInRegistry(safeRoomId, appState.clubName);
+                    if (isCurrentUserAdmin()) {
+                        await loadKnownRooms();
+                    }
+                    updateSyncBadge(true, `Cloud live • ${safeRoomId}`);
+                    updateShareUrls();
+                    renderAll();
+                } else {
+                    const initialAdmin = normalizeEmail(currentUser?.email) || "";
+                    appState.adminEmail = initialAdmin;
+                    if (!appState.weeks || appState.weeks.length === 0) {
+                        appState.weeks = createDefaultSeedData(appState.members, initialAdmin);
+                    }
+                    await setDoc(sharedDocRef, appState);
+                    await registerRoomInRegistry(safeRoomId, appState.clubName);
+                    if (isCurrentUserAdmin()) {
+                        await loadKnownRooms();
+                    }
+                    updateSyncBadge(true, `Cloud live • ${safeRoomId}`);
+                    updateShareUrls();
+                    renderAll();
+                }
+            }, (error) => {
+                console.warn("Firestore non accessibile con le regole attuali:", error.code || error.message);
+                if (unsubscribeSnapshot) {
+                    unsubscribeSnapshot();
+                    unsubscribeSnapshot = null;
+                }
+                sharedDocRef = null;
+                updateSyncBadge(false, "Permessi DB");
+                renderAll();
+                showToast("Controlla le regole Firestore per utenti autenticati");
+            });
+        }
+
+        async function connectToFirebase(settings) {
+            if (unsubscribeSnapshot) {
+                unsubscribeSnapshot();
+                unsubscribeSnapshot = null;
+            }
+            if (unsubscribeAuth) {
+                unsubscribeAuth();
+                unsubscribeAuth = null;
+            }
+
+            activeCloudSettings = settings;
+            updateSyncBadge(false, "Connessione cloud...");
+
+            try {
+                const existingApps = getApps();
+                for (const a of existingApps) {
+                    await deleteApp(a);
+                }
+
+                const app = initializeApp(settings.config);
+                auth = getAuth(app);
+                db = getFirestore(app);
+                const safeRoomId = (settings.roomId || 'cineclub-main').replace(/[^a-zA-Z0-9_-]/g, '_');
+
+                const savedProfile = getSavedMemberProfile();
+                if (savedProfile?.username) {
+                    const userInput = document.getElementById('login-username');
+                    if (userInput && !userInput.value) userInput.value = savedProfile.username;
+                }
+                if (savedProfile?.email && normalizeEmail(savedProfile.email) !== DEFAULT_BASE_USER_EMAIL) {
+                    const emailInput = document.getElementById('login-email');
+                    if (emailInput && !emailInput.value) emailInput.value = savedProfile.email;
+                    window.toggleAdminEmailField(true);
+                }
+
+                unsubscribeAuth = onAuthStateChanged(auth, async (user) => {
+                    currentUser = user;
+                    if (user) {
+                        isAuthenticatedSession = true;
+                        updateLoginGateUI();
+                        attachFirestoreListener(safeRoomId);
+                        const profile = getSavedMemberProfile();
+                        if (profile?.username && !activeMemberName) {
+                            await syncMemberName(profile.username, false);
+                        } else {
+                            renderAll();
+                        }
+                    } else {
+                        if (unsubscribeSnapshot) {
+                            unsubscribeSnapshot();
+                            unsubscribeSnapshot = null;
+                        }
+                        sharedDocRef = null;
+                        isAuthenticatedSession = false;
+                        updateSyncBadge(false, `Accedi • ${safeRoomId}`);
+                        updateLoginGateUI();
+                        renderAll();
+                    }
+                });
+
+                updateShareUrls();
+            } catch (e) {
+                console.warn("Connessione Firebase non riuscita:", e.message || e);
+                db = null;
+                auth = null;
+                currentUser = null;
+                sharedDocRef = null;
+                isAuthenticatedSession = false;
+                updateSyncBadge(false, "Cloud non connesso");
+                updateLoginGateUI();
+                renderAll();
+            }
+        }
+
+        async function initApp() {
+            appState.weeks = createDefaultSeedData(appState.members);
+            const savedProfile = getSavedMemberProfile();
+            if (savedProfile?.username) {
+                const userInput = document.getElementById('login-username');
+                if (userInput) userInput.value = savedProfile.username;
+            }
+            if (savedProfile?.email && normalizeEmail(savedProfile.email) !== DEFAULT_BASE_USER_EMAIL) {
+                const emailInput = document.getElementById('login-email');
+                if (emailInput) emailInput.value = savedProfile.email;
+                window.toggleAdminEmailField(true);
+            }
+
+            const resolved = resolveCloudSettings();
+            if (resolved) {
+                await connectToFirebase(resolved);
+            } else {
+                isAuthenticatedSession = false;
+                updateSyncBadge(false, "Locale (Configura Cloud)");
+                updateShareUrls();
+                updateLoginGateUI();
+                renderAll();
+            }
+        }
+
+        function updateShareUrls() {
+            const magicUrl = buildMagicShareUrl();
+            const shareInput = document.getElementById('share-url-input');
+            const magicInput = document.getElementById('magic-share-url');
+            const magicBox = document.getElementById('cloud-magic-link-box');
+            if (shareInput) shareInput.value = magicUrl;
+            if (magicInput) magicInput.value = magicUrl;
+            if (magicBox) {
+                magicBox.classList.toggle('hidden', !(activeCloudSettings && !envFirebaseConfig));
+            }
+        }
+
+        function updateSyncBadge(online, text) {
+            const dot = document.getElementById('sync-dot');
+            const label = document.getElementById('sync-status');
+            const cloudBtn = document.getElementById('cloud-header-btn');
+            dot.className = online
+                ? "w-1.5 h-1.5 rounded-full bg-emerald-400"
+                : "w-1.5 h-1.5 rounded-full bg-amber-500";
+            label.textContent = text;
+            if (cloudBtn) {
+                cloudBtn.className = online
+                    ? "px-2.5 py-1.5 rounded-xl bg-emerald-950/60 hover:bg-emerald-900/70 text-emerald-300 text-xs font-semibold flex items-center gap-1.5 border border-emerald-700/50 transition active:scale-95"
+                    : "px-2.5 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 text-xs font-semibold flex items-center gap-1.5 border border-amber-500/40 transition active:scale-95";
+            }
+        }
+
+        function getWeekStats(week) {
+            const ratingsObj = week.ratings || {};
+            const entries = Object.entries(ratingsObj).filter(([_, val]) => val && typeof val.score === 'number');
+            if (entries.length === 0) return { avg: null, count: 0, entries: [] };
+            const sum = entries.reduce((acc, [_, val]) => acc + val.score, 0);
+            return {
+                avg: (sum / entries.length),
+                count: entries.length,
+                entries
+            };
+        }
+
+        function renderAll() {
+            const admin = isCurrentUserAdmin();
+            document.getElementById('header-club-name').textContent = appState.clubName;
+
+            const headerUserEl = document.getElementById('header-username-text');
+            const headerRoleIcon = document.getElementById('header-role-icon');
+            const headerRolePill = document.getElementById('header-role-pill');
+            const roleInfoBadge = document.getElementById('role-info-badge');
+            const activeMemberChip = document.getElementById('active-member-chip');
+            const adminWeekControls = document.getElementById('admin-week-controls');
+            const calendarSubtitle = document.getElementById('calendar-role-subtitle');
+
+            const displayMember = activeMemberName || "Ospite";
+
+            if (headerUserEl) {
+                headerUserEl.textContent = displayMember;
+            }
+            if (activeMemberChip) {
+                activeMemberChip.textContent = displayMember;
+            }
+            if (headerRoleIcon) {
+                headerRoleIcon.textContent = admin ? "👑" : "👤";
+            }
+            if (headerRolePill) {
+                headerRolePill.textContent = admin ? "Admin" : "Membro";
+                headerRolePill.className = admin
+                    ? "hidden sm:inline-block px-1.5 py-0.2 rounded text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40"
+                    : "hidden sm:inline-block px-1.5 py-0.2 rounded text-[10px] font-bold bg-zinc-700/70 text-zinc-300 border border-zinc-600/60";
+            }
+            if (roleInfoBadge) {
+                roleInfoBadge.textContent = admin ? "👑 Admin (pieno controllo)" : "👤 Membro (proposte, note e voti)";
+                roleInfoBadge.className = admin
+                    ? "px-2 py-0.5 rounded-md text-[11px] font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30"
+                    : "px-2 py-0.5 rounded-md text-[11px] font-semibold bg-zinc-800 text-zinc-300 border border-zinc-700";
+            }
+            if (adminWeekControls) {
+                adminWeekControls.classList.toggle('hidden', !admin);
+                adminWeekControls.classList.toggle('flex', admin);
+            }
+            if (calendarSubtitle) {
+                calendarSubtitle.textContent = admin
+                    ? "Modalità Admin: genera o rimuovi settimane, assegna turni e gestisci tutto"
+                    : "Turni flessibili: proponi film, aggiorna le note e vota";
+            }
+
+            updateLoginGateUI();
+            renderCalendarView();
+            renderVotingView();
+            renderLeaderboardView();
+        }
+
+        function renderCalendarView() {
+            const container = document.getElementById('weeks-container');
+            const admin = isCurrentUserAdmin();
+
+            if (!appState.weeks || appState.weeks.length === 0) {
+                container.innerHTML = `
+                    <div class="p-8 rounded-2xl bg-cinema-900 border border-zinc-800 text-center space-y-3">
+                        <p class="text-sm text-zinc-400">Nessuna settimana in calendario.</p>
+                        ${admin ? `<button onclick="appendWeeksBatch(6)" class="px-4 py-2 rounded-xl bg-amber-500 text-zinc-950 font-bold text-xs">+ Genera 6 Settimane</button>` : ''}
+                    </div>`;
+                return;
+            }
+
+            container.innerHTML = appState.weeks.map((wk, idx) => {
+                const stats = getWeekStats(wk);
+                const statusMap = {
+                    'da_proporre': { label: 'Da proporre', cls: 'bg-amber-500/15 text-amber-400 border-amber-500/30' },
+                    'in_programma': { label: 'In programma', cls: 'bg-sky-500/15 text-sky-400 border-sky-500/30' },
+                    'visto': { label: 'Visto ✓', cls: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30' }
+                };
+                const st = statusMap[wk.status] || statusMap['da_proporre'];
+                const hasMovie = wk.movieTitle && wk.movieTitle.trim().length > 0;
+
+                return `
+                <div class="p-4 rounded-2xl bg-cinema-900 border border-zinc-800/90 hover:border-zinc-700 transition space-y-3 shadow-md">
+                    <div class="flex items-center justify-between gap-2">
+                        <div class="flex items-center gap-2">
+                            <span class="px-2.5 py-1 rounded-lg bg-zinc-800 text-zinc-200 font-bold text-xs">
+                                Sett. ${wk.weekNumber || idx + 1}
+                            </span>
+                            <span class="text-xs font-medium text-zinc-400">${escapeHtml(wk.dateLabel)}</span>
+                        </div>
+                        <div class="flex items-center gap-1.5">
+                            <span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${st.cls}">
+                                ${st.label}
+                            </span>
+                            ${admin ? `
+                                <button onclick="requestDeleteWeekById('${wk.id}')" title="Elimina settimana" aria-label="Elimina settimana" class="p-1.5 rounded-lg bg-zinc-800/90 hover:bg-rose-950/80 text-zinc-400 hover:text-rose-400 border border-zinc-700/70 transition">
+                                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                        <path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                                    </svg>
+                                </button>
+                            ` : ''}
+                        </div>
+                    </div>
+
+                    <div class="space-y-1.5">
+                        <div class="flex items-center gap-2 text-xs">
+                            <span class="text-zinc-500">Turno di:</span>
+                            <span class="font-bold text-amber-400 bg-amber-500/10 px-2 py-0.5 rounded-md border border-amber-500/20">
+                                🎟️ ${escapeHtml(wk.proposer)}
+                            </span>
+                        </div>
+
+                        ${hasMovie ? `
+                            <h3 class="text-base font-extrabold text-white tracking-tight pt-0.5">
+                                🎬 ${escapeHtml(wk.movieTitle)}
+                            </h3>
+                        ` : `
+                            <p class="text-sm italic text-zinc-500 pt-0.5">
+                                Nessun film ancora proposto...
+                            </p>
+                        `}
+
+                        ${wk.notes ? `
+                            <p class="text-xs text-zinc-300 bg-zinc-800/60 px-3 py-2 rounded-xl border border-zinc-800 flex items-start gap-1.5">
+                                <span class="text-amber-400">📅</span>
+                                <span>${escapeHtml(wk.notes)}</span>
+                            </p>
+                        ` : ''}
+                    </div>
+
+                    <div class="pt-2 border-t border-zinc-800/80 flex items-center justify-between gap-2">
+                        <span class="text-[11px] text-zinc-400">
+                            ${stats.count > 0 ? `Media: <strong class="text-amber-400">${stats.avg.toFixed(1)}</strong> (${stats.count} voti)` : 'Nessun voto'}
+                        </span>
+
+                        <div class="flex items-center gap-2">
+        function updateSyncBadge(online, text) {
+            const dot = document.getElementById('sync-dot');
+            const label = document.getElementById('sync-status');
+            const cloudBtn = document.getElementById('cloud-header-btn');
+            const admin = isCurrentUserAdmin();
+            dot.className = online
+                ? "w-1.5 h-1.5 rounded-full bg-emerald-400"
+                : "w-1.5 h-1.5 rounded-full bg-amber-500";
+            label.textContent = text;
+            if (cloudBtn) {
+                cloudBtn.classList.toggle('hidden', !admin);
+                cloudBtn.classList.toggle('flex', admin);
+                cloudBtn.className = (admin ? "flex " : "hidden ") + (online
+                    ? "px-2.5 py-1.5 rounded-xl bg-emerald-950/60 hover:bg-emerald-900/70 text-emerald-300 text-xs font-semibold items-center gap-1.5 border border-emerald-700/50 transition active:scale-95"
+                    : "px-2.5 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 text-xs font-semibold items-center gap-1.5 border border-amber-500/40 transition active:scale-95");
+            }
+        }
+
+        function renderVotingView() {
+            const select = document.getElementById('vote-week-select');
+            const moviesWeeks = appState.weeks.filter(w => w.movieTitle && w.movieTitle.trim().length > 0);
+
+            if (moviesWeeks.length === 0) {
+                select.innerHTML = `<option value="">Nessun film proposto finora</option>`;
+                document.getElementById('voting-card-content').innerHTML = `
+                    <div class="text-center py-6 text-xs text-zinc-400 space-y-2">
+                        <p>Proponi prima un film nella scheda <strong>Calendario</strong> per aprire le votazioni!</p>
+                    </div>`;
+                return;
+            }
+
+            if (!selectedVoteWeekId || !moviesWeeks.some(w => w.id === selectedVoteWeekId)) {
+                selectedVoteWeekId = moviesWeeks[0].id;
+            }
+
+            select.innerHTML = moviesWeeks.map(w => `
+                <option value="${w.id}" ${w.id === selectedVoteWeekId ? 'selected' : ''}>
+                    Sett. ${w.weekNumber} (${w.dateLabel}) • ${escapeHtml(w.movieTitle)}
+                </option>
+            `).join('');
+
+            renderSelectedWeekVoting();
+        }
+
+        window.renderSelectedWeekVoting = function() {
+            const select = document.getElementById('vote-week-select');
+            selectedVoteWeekId = select.value;
+            const week = appState.weeks.find(w => w.id === selectedVoteWeekId);
+            const container = document.getElementById('voting-card-content');
+            if (!week) return;
+
+            const admin = isCurrentUserAdmin();
+            const stats = getWeekStats(week);
+            const voterOptions = appState.members.map(m =>
+                `<option value="${escapeHtml(m)}" ${m === activeMemberName ? 'selected' : ''}>${escapeHtml(m)}</option>`
+            ).join('');
+
+            const existingVote = activeMemberName && week.ratings && week.ratings[activeMemberName]
+                ? week.ratings[activeMemberName]
+                : { score: 7.5, comment: '' };
+
+            container.innerHTML = `
+                <div class="p-3.5 rounded-2xl bg-zinc-800/60 border border-zinc-700/60 flex items-center justify-between">
+                    <div>
+                        <span class="text-[11px] text-zinc-400">Proposto da <strong class="text-amber-400">${escapeHtml(week.proposer)}</strong></span>
+                        <h3 class="text-base font-extrabold text-white">${escapeHtml(week.movieTitle)}</h3>
+                    </div>
+                    <div class="text-right">
+                        <div class="text-2xl font-black text-amber-400">${stats.avg !== null ? stats.avg.toFixed(1) : '—'}</div>
+                        <div class="text-[10px] text-zinc-400 uppercase tracking-wider">Media / 10</div>
+                    </div>
+                </div>
+
+                <div class="space-y-3 pt-1">
+                    <div>
+                        <div class="flex items-center justify-between mb-1">
+                            <label class="block text-xs font-semibold text-zinc-400">Chi sta votando?</label>
+                            ${activeMemberName ? `<span class="text-[11px] font-semibold text-amber-400 bg-amber-500/10 px-2 py-0.5 rounded-md border border-amber-500/20">Stai votando come: ${escapeHtml(activeMemberName)}</span>` : ''}
+                        </div>
+                        <select id="voter-name-input" onchange="onVoterChanged(this.value)" ${!admin && activeMemberName ? 'disabled' : ''} class="w-full bg-zinc-800 text-white text-sm font-semibold rounded-xl px-3.5 py-2.5 border border-zinc-700 focus:outline-none focus:border-amber-500 disabled:opacity-70">
+                            ${voterOptions}
+                        </select>
+                        ${!admin && activeMemberName ? `<p class="text-[11px] text-zinc-500 mt-1">Puoi registrare il voto per il tuo profilo (${escapeHtml(activeMemberName)}). L'admin può votare o modificare per tutti.</p>` : ''}
+                    </div>
+
+                    <div class="p-3.5 rounded-2xl bg-zinc-950/60 border border-zinc-800 space-y-2">
+                        <div class="flex items-center justify-between">
+                            <span class="text-xs font-semibold text-zinc-300">Il tuo voto:</span>
+                            <span id="score-display" class="text-xl font-black text-amber-400">${existingVote.score.toFixed(1)}</span>
+                        </div>
+                        <input type="range" id="vote-score-slider" min="1" max="10" step="0.5" value="${existingVote.score}"
+                            oninput="document.getElementById('score-display').textContent = parseFloat(this.value).toFixed(1)"
+                            class="w-full">
+                        <div class="flex justify-between text-[10px] text-zinc-500 font-medium">
+                            <span>1.0 (Inguardabile)</span>
+                            <span>5.5 (Sufficiente)</span>
+                            <span>10 (Capolavoro)</span>
+                        </div>
+                    </div>
+
+                    <div>
+                        <label class="block text-xs font-semibold text-zinc-400 mb-1">Commento lampo (opzionale)</label>
+                        <input type="text" id="vote-comment-input" value="${escapeHtml(existingVote.comment || '')}" placeholder="Es. Finale pazzesco, colonna sonora top..." class="w-full bg-zinc-800 text-white text-sm rounded-xl px-3.5 py-2.5 border border-zinc-700 focus:outline-none focus:border-amber-500">
+                    </div>
+
+                    <button onclick="submitVote('${week.id}')" class="w-full py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold text-sm shadow-lg shadow-amber-500/20 transition active:scale-95">
+                        Registra Voto
+                    </button>
+                </div>
+
+                <div class="pt-3 border-t border-zinc-800 space-y-2">
+                    <h4 class="text-xs font-bold text-zinc-400 uppercase tracking-wider">Pagelle del Gruppo</h4>
+                    <div class="space-y-2">
+                        ${appState.members.map(member => {
+                            const v = week.ratings ? week.ratings[member] : null;
+                            return `
+                            <div class="p-2.5 rounded-xl bg-zinc-800/40 border border-zinc-800/80 flex items-center justify-between gap-2">
+                                <div class="min-w-0">
+                                    <div class="text-xs font-bold text-zinc-200">${escapeHtml(member)}</div>
+                                    ${v && v.comment ? `<p class="text-[11px] text-zinc-400 truncate">"${escapeHtml(v.comment)}"</p>` : ''}
+                                </div>
+                                ${v ? `
+                                    <span class="px-2.5 py-1 rounded-lg bg-amber-500/15 text-amber-400 border border-amber-500/30 font-extrabold text-xs shrink-0">
+                                        ${v.score.toFixed(1)}
+                                    </span>
+                                ` : `
+                                    <span class="text-[11px] text-zinc-500 italic shrink-0">In attesa</span>
+                                `}
+                            </div>`;
+                        }).join('')}
+                    </div>
+                </div>
+            `;
+        };
+
+        window.onVoterChanged = function(name) {
+            if (!isCurrentUserAdmin()) return;
+            activeMemberName = name;
+            renderAll();
+        };
+
+        window.submitVote = async function(weekId) {
+            const admin = isCurrentUserAdmin();
+            const voter = (!admin && activeMemberName) ? activeMemberName : document.getElementById('voter-name-input').value;
+            const score = parseFloat(document.getElementById('vote-score-slider').value);
+            const comment = document.getElementById('vote-comment-input').value.trim();
+
+            if (!voter) return;
+            if (admin) {
+                activeMemberName = voter;
+            }
+
+            const updatedWeeks = appState.weeks.map(w => {
+                if (w.id === weekId) {
+                    const nextRatings = { ...(w.ratings || {}) };
+                    nextRatings[voter] = { score, comment };
+                    const nextStatus = w.status === 'da_proporre' ? 'visto' : w.status;
+                    return { ...w, ratings: nextRatings, status: nextStatus };
+                }
+                return w;
+            });
+
+            await persistState({ ...appState, weeks: updatedWeeks }, `Voto di ${voter} (${score.toFixed(1)}) salvato!`);
+        };
+
+        function renderLeaderboardView() {
+            const topMoviesEl = document.getElementById('top-movies-list');
+            const proposerEl = document.getElementById('proposer-ranking-list');
+            const funStatsEl = document.getElementById('fun-stats-grid');
+
+            const ratedMovies = appState.weeks
+                .filter(w => w.movieTitle && w.movieTitle.trim().length > 0)
+                .map(w => ({ ...w, stats: getWeekStats(w) }))
+                .filter(w => w.stats.avg !== null)
+                .sort((a, b) => b.stats.avg - a.stats.avg);
+
+            if (ratedMovies.length === 0) {
+                topMoviesEl.innerHTML = `<p class="text-xs text-zinc-500 py-2">Nessun film ancora votato.</p>`;
+            } else {
+                topMoviesEl.innerHTML = ratedMovies.map((m, i) => {
+                    const medal = i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : `#${i + 1}`;
+                    return `
+                    <div class="p-3 rounded-xl bg-zinc-800/50 border border-zinc-800 flex items-center justify-between gap-2">
+                        <div class="flex items-center gap-2.5 min-w-0">
+                            <span class="text-base font-bold w-6 text-center shrink-0">${medal}</span>
+                            <div class="min-w-0">
+                                <div class="text-sm font-bold text-white truncate">${escapeHtml(m.movieTitle)}</div>
+                                <div class="text-[11px] text-zinc-400">Scelto da ${escapeHtml(m.proposer)} • ${m.stats.count} voti</div>
+                            </div>
+                        </div>
+                        <span class="px-2.5 py-1 rounded-lg bg-amber-500 text-zinc-950 font-black text-xs shrink-0">
+                            ${m.stats.avg.toFixed(2)}
+                        </span>
+                    </div>`;
+                }).join('');
+            }
+
+            const proposerScores = {};
+            const voterGivenScores = {};
+
+            appState.members.forEach(m => {
+                proposerScores[m] = [];
+                voterGivenScores[m] = [];
+            });
+
+            appState.weeks.forEach(w => {
+                const st = getWeekStats(w);
+                if (st.avg !== null && w.proposer) {
+                    if (!proposerScores[w.proposer]) proposerScores[w.proposer] = [];
+                    proposerScores[w.proposer].push(st.avg);
+                }
+                if (w.ratings) {
+                    Object.entries(w.ratings).forEach(([voter, val]) => {
+                        if (val && typeof val.score === 'number') {
+                            if (!voterGivenScores[voter]) voterGivenScores[voter] = [];
+                            voterGivenScores[voter].push(val.score);
+                        }
+                    });
+                }
+            });
+
+            const proposerList = Object.entries(proposerScores)
+                .map(([name, scores]) => ({
+                    name,
+                    count: scores.length,
+                    avg: scores.length > 0 ? scores.reduce((a, b) => a + b, 0) / scores.length : null
+                }))
+                .sort((a, b) => (b.avg || -1) - (a.avg || -1));
+
+            proposerEl.innerHTML = proposerList.map((p, idx) => `
+                <div class="p-3 rounded-xl bg-zinc-800/50 border border-zinc-800 flex items-center justify-between">
+                    <div>
+                        <span class="text-xs font-bold text-white">${idx + 1}. ${escapeHtml(p.name)}</span>
+                        <span class="text-[11px] text-zinc-400 ml-1.5">(${p.count} film votati)</span>
+                    </div>
+            function setAdminEmailFieldVisibility(forceShow = null) {
+                const wrapper = document.getElementById('login-email-wrapper');
+                const btn = document.getElementById('toggle-admin-email-btn');
+                const emailInput = document.getElementById('login-email');
+                if (!wrapper) return;
+
+                const currentlyHidden = wrapper.classList.contains('hidden');
+                const shouldShow = typeof forceShow === 'boolean' ? forceShow : currentlyHidden;
+
+                wrapper.classList.toggle('hidden', !shouldShow);
+                if (btn) {
+                    btn.textContent = shouldShow ? "Nascondi Email Admin" : "Accesso Admin";
+                }
+                if (shouldShow && emailInput) {
+                    setTimeout(() => {
+                        try {
+                            emailInput.focus({ preventScroll: true });
+                        } catch (_) {
+                            emailInput.focus();
+                        }
+                    }, 30);
+                }
+            }
+
+            window.toggleAdminEmailField = function(forceShow = null) {
+                setAdminEmailFieldVisibility(forceShow);
+            };
+
+            function togglePasswordInputMode() {
+                const input = document.getElementById('login-password');
+                const openIcon = document.getElementById('eye-icon-open');
+                const closedIcon = document.getElementById('eye-icon-closed');
+                if (!input) return;
+
+                const nextIsText = input.getAttribute('type') === 'password';
+                try {
+                    input.type = nextIsText ? 'text' : 'password';
+                } catch (_) {
+                    input.setAttribute('type', nextIsText ? 'text' : 'password');
+                }
+                openIcon?.classList.toggle('hidden', nextIsText);
+                closedIcon?.classList.toggle('hidden', !nextIsText);
+            }
+
+            window.toggleLoginPasswordVisibility = function() {
+                togglePasswordInputMode();
+            };
+
+            function bindMobileSafeButton(buttonId, handler) {
+                const btn = document.getElementById(buttonId);
+                if (!btn) return;
+                let lastTriggeredAt = 0;
+
+                const triggerOnce = (e) => {
+                    const now = Date.now();
+                    if (now - lastTriggeredAt < 320) return;
+                    lastTriggeredAt = now;
+                    if (e && typeof e.preventDefault === 'function') {
+                        e.preventDefault();
+                    }
+                    if (e && typeof e.stopPropagation === 'function') {
+                        e.stopPropagation();
+                    }
+                    handler(e);
+                };
+
+                btn.addEventListener('touchend', triggerOnce, { passive: false });
+                btn.addEventListener('click', triggerOnce);
+            }
+
+            bindMobileSafeButton('toggle-password-visibility-btn', () => {
+                togglePasswordInputMode();
+            });
+
+            bindMobileSafeButton('toggle-admin-email-btn', () => {
+                setAdminEmailFieldVisibility();
+            });
+
+            window.selectQuickLoginMember = function(memberName) {
+                const userInput = document.getElementById('login-username');
+                if (userInput) {
+                    userInput.value = memberName;
+                }
+                const pwdInput = document.getElementById('login-password');
+                if (pwdInput) {
+                    setTimeout(() => {
+                        try {
+                            pwdInput.focus({ preventScroll: true });
+                        } catch (_) {
+                            pwdInput.focus();
+                        }
+                    }, 30);
+                }
+            };
+            const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            const dateStamp = new Date().toISOString().slice(0, 10);
+            link.href = url;
+            link.download = `backup-${safeRoom}-${dateStamp}.json`;
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            URL.revokeObjectURL(url);
+            showToast("Backup JSON esportato!");
+        };
+
+        window.triggerImportRoomBackupJson = function() {
+            if (!isCurrentUserAdmin()) {
+                showToast("Solo l'admin può importare un backup.");
+                return;
+            }
+            document.getElementById('import-backup-file-input')?.click();
+        };
+
+        window.handleImportRoomBackupFile = async function(event) {
+            if (!isCurrentUserAdmin()) {
+                showToast("Solo l'admin può importare un backup.");
+                return;
+            }
+            const file = event.target?.files?.[0];
+            event.target.value = '';
+            if (!file) return;
+
+            try {
+                const text = await file.text();
+                const parsed = JSON.parse(text);
+                const source = parsed && parsed.data && typeof parsed.data === 'object' ? parsed.data : parsed;
+
+                if (!source || !Array.isArray(source.weeks)) {
+                    showToast("File JSON non valido: manca l'elenco delle settimane.");
+                    return;
+                }
+
+                const importedMembers = Array.isArray(source.members) && source.members.length > 0
+                    ? source.members
+                    : appState.members;
+                const importedWeeks = source.weeks.map((w, idx) => ({
+                    id: w.id || `week_imported_${idx}_${Date.now()}`,
+                    weekNumber: typeof w.weekNumber === 'number' ? w.weekNumber : idx + 1,
+                    startDateISO: w.startDateISO || getMonday(new Date()).toISOString(),
+                    dateLabel: w.dateLabel || formatWeekRange(getMonday(new Date())),
+                    proposer: w.proposer || importedMembers[idx % importedMembers.length] || "Da assegnare",
+                    movieTitle: w.movieTitle || "",
+                    notes: w.notes || "",
+                    status: w.status || "da_proporre",
+                    ratings: w.ratings && typeof w.ratings === 'object' ? w.ratings : {}
+                }));
+
+                const nextState = {
+                    clubName: source.clubName || appState.clubName,
+                    adminEmail: normalizeEmail(source.adminEmail) || getConfiguredAdminEmail() || normalizeEmail(currentUser?.email),
+                    members: importedMembers,
+                    weeks: importedWeeks
+                };
+
+                openConfirm(
+                    "Ripristina Backup JSON",
+                    `Vuoi sovrascrivere i dati della stanza attuale con il backup "${file.name}" (${importedWeeks.length} settimane, ${importedMembers.length} membri)?`,
+                    async () => {
+                        closeModal('confirm-modal');
+                        closeModal('settings-modal');
+                        await persistState(nextState, "Backup JSON ripristinato con successo!");
+                    }
+                );
+            } catch (err) {
+                console.error("Errore lettura file backup JSON:", err);
+                showToast("Impossibile leggere il file JSON selezionato.");
+            }
+        };
+
+        window.openSettingsModal = function() {
+            const admin = isCurrentUserAdmin();
+            document.getElementById('admin-only-settings-panel')?.classList.toggle('hidden', !admin);
+            document.getElementById('member-readonly-settings-panel')?.classList.toggle('hidden', admin);
+
+            if (admin) {
+                document.getElementById('settings-club-name').value = appState.clubName;
+                document.getElementById('settings-admin-email').value = getConfiguredAdminEmail() || normalizeEmail(currentUser?.email);
+                document.getElementById('settings-members').value = appState.members.join(', ');
+            } else {
+                document.getElementById('readonly-admin-display').textContent = getConfiguredAdminEmail() || "non impostato";
+                document.getElementById('readonly-members-display').textContent = appState.members.join(', ');
+            }
+
+            document.getElementById('settings-modal').classList.remove('hidden');
+        };
+
+        window.saveGroupSettings = async function() {
+            if (!isCurrentUserAdmin()) {
+                showToast("Solo l'admin può modificare le impostazioni del gruppo.");
+                return;
+            }
+            const clubName = document.getElementById('settings-club-name').value.trim() || "Cineclub";
+            const rawAdminInput = normalizeEmail(document.getElementById('settings-admin-email').value);
+            const adminEmail = rawAdminInput || getConfiguredAdminEmail() || normalizeEmail(currentUser?.email);
+            const rawMembers = document.getElementById('settings-members').value;
+            const parsedMembers = rawMembers
+                .split(/[\n,]+/)
+                .map(s => s.trim())
+                .filter(Boolean);
+
+            if (parsedMembers.length === 0) {
+                showToast("Inserisci almeno un partecipante!");
+                return;
+            }
+
+            const updatedWeeks = appState.weeks.map((w, idx) => {
+                if (!w.movieTitle && w.status === 'da_proporre') {
+                    return { ...w, proposer: parsedMembers[idx % parsedMembers.length] };
+                }
+                return w;
+            });
+
+            closeModal('settings-modal');
+            await persistState({ ...appState, clubName, adminEmail, members: parsedMembers, weeks: updatedWeeks }, "Impostazioni gruppo e email admin salvate!");
+        };
+
+        window.confirmRegenerateSchedule = function() {
+            if (!isCurrentUserAdmin()) {
+                showToast("Solo l'admin può rigenerare il calendario.");
+                return;
+            }
+            const selCount = parseInt(document.getElementById('generate-weeks-count')?.value || '6', 10) || 6;
+            const batchSize = selCount === 1 ? 6 : selCount;
+
+            openConfirm(
+                `Rigenera ${batchSize} Settimane`,
+                `Vuoi sostituire il calendario attuale con una nuova serie di ${batchSize} settimane a partire da questa settimana?`,
+                async () => {
+                    const rawMembers = document.getElementById('settings-members').value;
+                    const parsedMembers = rawMembers.split(/[\n,]+/).map(s => s.trim()).filter(Boolean);
+                    const membersToUse = parsedMembers.length > 0 ? parsedMembers : appState.members;
+                    const clubName = document.getElementById('settings-club-name').value.trim() || appState.clubName;
+                    const adminEmail = normalizeEmail(document.getElementById('settings-admin-email').value) || getConfiguredAdminEmail();
+
+                    const freshWeeks = buildWeeksBatch(membersToUse, batchSize, new Date(), 0);
+                    closeModal('confirm-modal');
+                    closeModal('settings-modal');
+                    await persistState({ ...appState, clubName, adminEmail, members: membersToUse, weeks: freshWeeks }, `Nuovo calendario di ${batchSize} settimane generato!`);
+                }
+            );
+        };
+
+        window.confirmLoadDemoData = function() {
+            if (!isCurrentUserAdmin()) {
+                showToast("Solo l'admin può ripristinare i dati demo.");
+                return;
+            }
+            openConfirm(
+                "Ripristina Dati Demo",
+                "Vuoi ricaricare l'esempio iniziale con film e voti di prova?",
+                async () => {
+                    const defaultMembers = ["Marco", "Giulia", "Luca", "Sara"];
+                    const demoWeeks = createDefaultSeedData(defaultMembers, appState.adminEmail);
+                    closeModal('confirm-modal');
+                    closeModal('settings-modal');
+                    await persistState({ ...appState, clubName: "Cineclub del Gruppo", members: defaultMembers, weeks: demoWeeks }, "Dati demo ripristinati!");
+                }
+            );
+        };
+
+        function openConfirm(title, desc, onConfirm) {
+            document.getElementById('confirm-title').textContent = title;
+            document.getElementById('confirm-desc').textContent = desc;
+            const btn = document.getElementById('confirm-action-btn');
+            btn.onclick = onConfirm;
+            document.getElementById('confirm-modal').classList.remove('hidden');
+        }
+
+        window.openInstallModal = function() {
+            updateShareUrls();
+            document.getElementById('install-modal').classList.remove('hidden');
+        };
+
+        window.openCloudModal = function() {
+            const roomInput = document.getElementById('cloud-room-id');
+            const jsonInput = document.getElementById('cloud-firebase-json');
+            const banner = document.getElementById('cloud-status-banner');
+            const admin = isCurrentUserAdmin();
+
+            if (activeCloudSettings) {
+                roomInput.value = activeCloudSettings.roomId || 'cineclub-main';
+                if (!envFirebaseConfig && activeCloudSettings.config) {
+                    jsonInput.value = JSON.stringify(activeCloudSettings.config, null, 2);
+                }
+                banner.innerHTML = `<span class="text-emerald-400 font-bold">✓ Connesso al cloud!</span> Stanza attiva: <strong>${escapeHtml(activeCloudSettings.roomId)}</strong>. Tutti i dispositivi collegati vedono i dati in tempo reale.`;
+                if (admin && db && currentUser) {
+                    loadKnownRooms();
+                }
+            } else {
+                roomInput.value = 'cineclub-amici-2026';
+                jsonInput.value = '';
+                banner.innerHTML = `Al momento l'app è in <strong>modalità locale</strong>. Inserisci qui sotto la configurazione del tuo progetto gratuito <strong>Firebase Firestore</strong> per sincronizzare i voti di tutto il gruppo.`;
+            }
+            renderAdminRoomsDirectory();
+            updateShareUrls();
+            document.getElementById('cloud-modal').classList.remove('hidden');
+        };
+
+        window.saveCloudConfig = async function() {
+            const roomId = document.getElementById('cloud-room-id').value.trim() || 'cineclub-main';
+            const rawText = document.getElementById('cloud-firebase-json').value.trim();
+
+            if (!rawText) {
+                showToast("Incolla prima la configurazione Firebase!");
+                return;
+            }
+
+            let parsedConfig = null;
+            try {
+                parsedConfig = JSON.parse(rawText);
+            } catch (_) {
+                try {
+                    const cleaned = rawText
+                        .replace(/^[^{]*\{/, '{')
+                        .replace(/\}[^}]*$/, '}')
+                        .replace(/([{,]\s*)([a-zA-Z0-9_]+)\s*:/g, '$1"$2":')
+                        .replace(/'/g, '"')
+                        .replace(/,\s*}/g, '}');
+                    parsedConfig = JSON.parse(cleaned);
+                } catch (err) {
+                    showToast("Formato non valido: incolla le parentesi { apiKey: ... } di Firebase");
+                    return;
+                }
+            }
+
+            if (!parsedConfig || !parsedConfig.apiKey || !parsedConfig.projectId) {
+                showToast("Mancano apiKey o projectId nella configurazione!");
+                return;
+            }
+
+            const newSettings = { config: parsedConfig, roomId };
+            saveSessionCache(newSettings);
+            await connectToFirebase(newSettings);
+            updateShareUrls();
+            showToast("Connesso a Firebase! Ora puoi accedere con Email e Password.");
+        };
+
+        window.disconnectCloudConfig = async function() {
+            if (unsubscribeSnapshot) {
+                unsubscribeSnapshot();
+                unsubscribeSnapshot = null;
+            }
+            if (unsubscribeAuth) {
+                unsubscribeAuth();
+                unsubscribeAuth = null;
+            }
+            if (auth && currentUser) {
+                try {
+                    await signOut(auth);
+                } catch (e) {}
+            }
+            db = null;
+            auth = null;
+            currentUser = null;
+            sharedDocRef = null;
+            activeCloudSettings = null;
+            isAuthenticatedSession = false;
+            saveSessionCache(null);
+            if (window.location.hash.includes('cloud=')) {
+                history.replaceState(null, '', window.location.pathname + window.location.search);
+            }
+            updateSyncBadge(false, "Locale (Configura Cloud)");
+            updateShareUrls();
+            updateLoginGateUI();
+            renderAll();
+            showToast("Sync cloud scollegato");
+        };
+
+        window.copyMagicUrl = function() {
+            const input = document.getElementById('magic-share-url');
+            input.select();
+            input.setSelectionRange(0, 99999);
+            document.execCommand('copy');
+            showToast("Link magico copiato! Incollalo su WhatsApp");
+        };
+
+        window.closeModal = function(id) {
+            document.getElementById(id).classList.add('hidden');
+        };
+
+        window.copyShareUrl = function() {
+            const input = document.getElementById('share-url-input');
+            input.select();
+            input.setSelectionRange(0, 99999);
+            document.execCommand('copy');
+            showToast("Link copiato! Incollalo su WhatsApp");
+        };
+
+        function showToast(msg) {
+            const box = document.getElementById('toast-box');
+            document.getElementById('toast-msg').textContent = msg;
+            box.classList.remove('hidden');
+            clearTimeout(window._toastTimer);
+            window._toastTimer = setTimeout(() => {
+                box.classList.add('hidden');
+            }, 2600);
+        }
+
+        function escapeHtml(str) {
+            if (str === null || str === undefined) return '';
+            return String(str)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#039;');
+        }
+
+        initApp();
+    </script>
+</body>
+</html>
