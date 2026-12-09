@@ -72,13 +72,14 @@
                     <div class="flex items-center justify-between gap-2 text-xs">
                         <button type="button" data-action="reset-password" class="font-semibold text-amber-400 hover:text-amber-300">Password dimenticata?</button>
                     </div>
-                    <p id="login-no-account-hint" class="text-center text-[11px] text-zinc-500">Non hai un account? Chiedi il link d'invito all'admin del cineclub.</p>
+                    <p id="login-no-account-hint" class="text-center text-[11px] text-zinc-500">Non hai un account? Chiedi il link d'invito a chi gestisce la tua stanza.</p>
                 </form>
 
                 <form id="form-register" hidden class="space-y-3.5" novalidate>
                     <div>
-                        <label for="register-name" class="label">Il tuo nome nel cineclub</label>
-                        <input type="text" id="register-name" required maxlength="40" autocomplete="nickname" class="input" placeholder="Es. Marco">
+                        <label for="register-name" class="label">Username (unico, lo vedranno gli altri)</label>
+                        <input type="text" id="register-name" required maxlength="24" autocomplete="nickname" autocapitalize="off" class="input" placeholder="Es. Marco">
+                        <p id="register-name-hint" class="mt-1 text-[11px]"></p>
                     </div>
                     <div>
                         <label for="register-email" class="label">Email</label>
@@ -99,7 +100,7 @@
         </div>
     </div>
 
-    <!-- CANCELLO: unisciti / crea il cineclub / non sei membro -->
+    <!-- CANCELLO: scegli lo username / nessuna stanza -->
     <div id="screen-gate" hidden class="fixed inset-0 z-40 overflow-y-auto bg-cinema-950">
         <div class="flex min-h-full items-center justify-center p-4">
             <div class="card w-full max-w-sm space-y-4 rounded-3xl p-6 shadow-2xl">
@@ -111,25 +112,16 @@
                     <p id="gate-text" class="text-xs leading-relaxed text-zinc-400"></p>
                 </div>
 
-                <form id="form-join" hidden class="space-y-3" novalidate>
+                <form id="form-username" hidden class="space-y-3" novalidate>
                     <div>
-                        <label for="join-name" class="label">Il tuo nome nel cineclub</label>
-                        <input type="text" id="join-name" required maxlength="40" class="input" placeholder="Es. Marco">
+                        <label for="username-input" class="label">Username</label>
+                        <input type="text" id="username-input" required maxlength="24" autocomplete="nickname" autocapitalize="off" class="input" placeholder="Es. Marco">
+                        <p id="username-hint" class="mt-1 text-[11px]"></p>
                     </div>
-                    <button type="submit" class="btn-primary w-full">Entra nel Cineclub</button>
+                    <button type="submit" class="btn-primary w-full">Continua</button>
                 </form>
 
-                <form id="form-setup" hidden class="space-y-3" novalidate>
-                    <div>
-                        <label for="setup-club-name" class="label">Nome del cineclub</label>
-                        <input type="text" id="setup-club-name" required maxlength="40" class="input" value="Cineclub Basito">
-                    </div>
-                    <div>
-                        <label for="setup-name" class="label">Il tuo nome</label>
-                        <input type="text" id="setup-name" required maxlength="40" class="input" placeholder="Es. Fabio">
-                    </div>
-                    <button type="submit" class="btn-primary w-full">Crea il Cineclub</button>
-                </form>
+                <button type="button" id="gate-superadmin-btn" hidden data-action="open-superadmin" class="btn-primary w-full">🛡️ Apri il pannello super admin</button>
 
                 <p id="gate-error" hidden class="form-error"></p>
 
@@ -150,7 +142,10 @@
                         <svg class="h-5 w-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M7 4v16M17 4v16M2 9h5M17 9h5M2 15h5M17 15h5"/></svg>
                     </div>
                     <div class="min-w-0">
-                        <h1 id="header-club-name" class="truncate text-base font-bold leading-tight tracking-tight text-white">Cineclub</h1>
+                        <button type="button" id="header-room-btn" data-action="open-rooms" class="flex max-w-full items-center gap-1 text-left disabled:cursor-default" title="Cambia stanza">
+                            <h1 id="header-club-name" class="truncate text-base font-bold leading-tight tracking-tight text-white">Cineclub</h1>
+                            <span id="header-room-caret" hidden class="shrink-0 text-xs text-zinc-400">▾</span>
+                        </button>
                         <p class="flex items-center gap-1.5 text-[11px] text-zinc-400">
                             <span id="sync-dot" class="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500"></span>
                             <span id="sync-status" class="truncate">Connessione...</span>
@@ -163,6 +158,7 @@
                         <span id="header-role-icon" class="text-amber-400">👤</span>
                         <span id="header-user-name" class="max-w-[90px] truncate">...</span>
                     </button>
+                    <button type="button" id="superadmin-btn" hidden data-action="open-superadmin" class="btn-icon" title="Pannello super admin" aria-label="Pannello super admin">🛡️</button>
                     <button type="button" data-action="open-install" class="btn-icon text-amber-400" title="Installa come app" aria-label="Installa come app">
                         <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
                     </button>
@@ -269,15 +265,25 @@
                 <div>
                     <label for="edit-week-proposer" class="label">A chi tocca proporre</label>
                     <select id="edit-week-proposer" class="input"></select>
-                    <p id="proposer-lock-hint" hidden class="mt-1 text-[11px] text-amber-400/90">Solo l'admin può cambiare il turno.</p>
+                    <p id="proposer-lock-hint" hidden class="mt-1 text-[11px] text-amber-400/90">Il turno lo cambia chi gestisce la stanza.</p>
                 </div>
                 <div>
                     <label for="edit-week-movie" class="label">Film proposto</label>
                     <input type="text" id="edit-week-movie" maxlength="200" class="input" placeholder="Es. Pulp Fiction, Dune, Parasite...">
                 </div>
                 <div>
-                    <label for="edit-week-notes" class="label">Giorno scelto e note</label>
-                    <input type="text" id="edit-week-notes" maxlength="300" class="input" placeholder="Es. Giovedì ore 21:00 da me, pizza">
+                    <div class="mb-1 flex items-center justify-between">
+                        <span class="label mb-0">Giorno e ora della serata</span>
+                        <button type="button" data-action="clear-event-date" class="text-[11px] font-semibold text-zinc-500 hover:text-zinc-300">Togli</button>
+                    </div>
+                    <div class="grid grid-cols-[1fr_auto] gap-2">
+                        <input type="date" id="edit-week-date" class="input min-w-0" aria-label="Giorno della serata">
+                        <input type="time" id="edit-week-time" step="300" class="input w-28" aria-label="Ora della serata">
+                    </div>
+                </div>
+                <div>
+                    <label for="edit-week-notes" class="label">Dove e note (facoltativo)</label>
+                    <input type="text" id="edit-week-notes" maxlength="300" class="input" placeholder="Es. da me, porto la pizza">
                 </div>
                 <fieldset>
                     <legend class="label">Stato della serata</legend>
@@ -297,6 +303,7 @@
                     </div>
                     <p class="mt-1.5 text-[11px] text-zinc-500">Si può votare solo quando il film è segnato come visto.</p>
                 </fieldset>
+                <p id="week-error" hidden class="form-error"></p>
                 <div class="flex gap-2 pt-2">
                     <button type="button" id="delete-week-btn" data-action="delete-week-from-modal" class="rounded-xl border border-rose-800/50 bg-rose-950/60 px-3.5 py-3 text-xs font-semibold text-rose-400 transition hover:bg-rose-900/70">Elimina</button>
                     <button type="submit" class="btn-primary flex-1">Salva</button>
@@ -314,13 +321,37 @@
             </div>
             <form id="form-profile" class="space-y-3" novalidate>
                 <div>
-                    <label for="profile-name" class="label">Nome nel cineclub</label>
-                    <input type="text" id="profile-name" required maxlength="40" class="input">
+                    <label for="profile-name" class="label">Username</label>
+                    <input type="text" id="profile-name" required maxlength="24" autocapitalize="off" class="input">
+                    <p id="profile-name-hint" class="mt-1 text-[11px]"></p>
                 </div>
-                <p class="text-xs text-zinc-400">Account: <span id="profile-email" class="font-semibold text-zinc-200"></span></p>
+                <p id="profile-error" hidden class="form-error"></p>
+                <button type="submit" class="btn-primary w-full">Salva username</button>
                 <p id="profile-role" class="text-xs text-zinc-400"></p>
-                <button type="submit" class="btn-primary w-full">Salva nome</button>
             </form>
+            <div class="space-y-2.5 border-t border-zinc-800 pt-4">
+                <div class="flex items-center justify-between gap-2">
+                    <p class="min-w-0 truncate text-xs text-zinc-400">Email: <span id="profile-email" class="font-semibold text-zinc-200"></span></p>
+                    <button type="button" data-action="toggle-email-form" class="shrink-0 text-xs font-semibold text-amber-400 hover:text-amber-300">Cambia email</button>
+                </div>
+                <div id="profile-verify-box" hidden class="space-y-2 rounded-xl border border-amber-700/50 bg-amber-950/40 p-3 text-[11px] text-amber-200">
+                    <p>Questa è l'email del super admin, ma non è ancora verificata: i poteri da super admin si attivano dopo la verifica.</p>
+                    <button type="button" data-action="send-verification" class="btn-secondary py-1.5 text-amber-400">Mandami il link di verifica</button>
+                </div>
+                <form id="form-email" hidden class="space-y-2.5 rounded-xl border border-zinc-800 bg-zinc-950/50 p-3" novalidate>
+                    <div>
+                        <label for="email-new" class="label">Nuova email</label>
+                        <input type="email" id="email-new" autocomplete="email" inputmode="email" class="input" placeholder="nome@esempio.it">
+                    </div>
+                    <div>
+                        <label for="email-password" class="label">Password attuale</label>
+                        <input type="password" id="email-password" autocomplete="current-password" class="input">
+                    </div>
+                    <p id="email-error" hidden class="form-error"></p>
+                    <button type="submit" class="btn-primary w-full py-2.5">Manda il link di conferma</button>
+                    <p class="text-[11px] text-zinc-500">Ti arriva un link sulla nuova email: l'email cambia solo quando lo apri. Poi accedi con quella nuova.</p>
+                </form>
+            </div>
             <div class="grid grid-cols-2 gap-2 border-t border-zinc-800 pt-4">
                 <button type="button" data-action="send-password-reset" class="btn-secondary py-2.5">Cambia password</button>
                 <button type="button" data-action="logout" class="rounded-xl border border-rose-800/50 bg-rose-950/60 py-2.5 text-xs font-semibold text-rose-400 transition hover:bg-rose-900/70">Esci</button>
@@ -333,7 +364,7 @@
         <div class="modal-panel">
             <div class="flex items-center justify-between border-b border-zinc-800 pb-3">
                 <div>
-                    <h3 class="text-base font-bold text-white">Gruppo e turni</h3>
+                    <h3 id="settings-title" class="text-base font-bold text-white">Stanza</h3>
                     <p id="settings-subtitle" class="text-[11px] text-zinc-400"></p>
                 </div>
                 <button type="button" data-action="close-modal" class="modal-close" aria-label="Chiudi">✕</button>
@@ -342,15 +373,15 @@
             <div id="settings-admin" hidden class="space-y-5">
                 <form id="form-settings" class="space-y-3" novalidate>
                     <div>
-                        <label for="settings-club-name" class="label">Nome del cineclub</label>
+                        <label for="settings-club-name" class="label">Nome della stanza</label>
                         <input type="text" id="settings-club-name" required maxlength="40" class="input">
                     </div>
                     <div>
                         <p class="label">Membri e ordine dei turni</p>
                         <div id="settings-members" class="space-y-1.5"></div>
-                        <p class="mt-1.5 text-[11px] text-zinc-500">L'ordine decide la rotazione. Salvando, i turni delle settimane future ancora vuote vengono ricalcolati; quelle passate o con un film restano come sono. 👑 = admin.</p>
+                        <p id="settings-admin-hint" class="mt-1.5 text-[11px] text-zinc-500"></p>
                     </div>
-                    <button type="submit" class="btn-primary w-full py-2.5">Salva gruppo</button>
+                    <button type="submit" class="btn-primary w-full py-2.5">Salva stanza</button>
                 </form>
 
                 <div class="space-y-2.5 border-t border-zinc-800 pt-4">
@@ -368,7 +399,7 @@
             </div>
 
             <div id="settings-member" hidden class="space-y-2.5 rounded-2xl border border-zinc-700/70 bg-zinc-800/60 p-4 text-xs text-zinc-300">
-                <p class="leading-relaxed text-zinc-400">Puoi proporre film, scrivere le note delle serate e votare. Membri, turni e inviti li gestisce l'admin (<span id="settings-admins-display" class="font-semibold text-zinc-200"></span>).</p>
+                <p class="leading-relaxed text-zinc-400">Puoi proporre film, scegliere giorno e ora della serata e votare. Membri, turni e inviti li gestisce <span id="settings-admins-display" class="font-semibold text-zinc-200"></span>.</p>
                 <p class="text-[11px] text-zinc-400">Ordine dei turni: <span id="settings-members-display" class="font-semibold text-zinc-200"></span></p>
             </div>
         </div>
@@ -405,8 +436,106 @@
                     <input type="text" id="share-url-input" readonly class="input flex-1 bg-zinc-950 text-zinc-400">
                     <button type="button" data-action="copy" data-source="share-url-input" class="btn-secondary px-3.5 text-amber-400">Copia</button>
                 </div>
-                <p class="mt-1 text-[11px] text-zinc-500">Per far entrare qualcuno di nuovo serve un link d'invito (lo crea l'admin dalle impostazioni).</p>
+                <p class="mt-1 text-[11px] text-zinc-500">Per far entrare qualcuno di nuovo serve un link d'invito (lo crea chi gestisce la stanza, dall'ingranaggio).</p>
             </div>
+        </div>
+    </div>
+
+    <!-- MODALE: aggiungi al calendario -->
+    <div id="calendar-modal" hidden class="modal">
+        <div class="modal-panel max-w-sm">
+            <div class="flex items-start justify-between gap-2 border-b border-zinc-800 pb-3">
+                <div class="min-w-0">
+                    <span class="text-[11px] font-bold uppercase tracking-wider text-amber-400">Aggiungi al calendario</span>
+                    <h3 id="calendar-event-title" class="truncate text-base font-bold text-white"></h3>
+                    <p id="calendar-event-when" class="text-xs text-zinc-400"></p>
+                </div>
+                <button type="button" data-action="close-modal" class="modal-close" aria-label="Chiudi">✕</button>
+            </div>
+            <div id="calendar-options" class="space-y-2">
+                <a id="calendar-google-link" href="#" target="_blank" rel="noopener" data-action="close-modal" class="flex w-full items-center gap-3 rounded-xl border border-zinc-700 bg-zinc-800 px-3.5 py-3 text-sm font-semibold text-zinc-100 transition hover:bg-zinc-700">
+                    <span class="text-lg">📆</span><span>Google Calendar</span>
+                </a>
+                <button type="button" id="calendar-ics-btn" data-action="download-ics" class="flex w-full items-center gap-3 rounded-xl border border-zinc-700 bg-zinc-800 px-3.5 py-3 text-left text-sm font-semibold text-zinc-100 transition hover:bg-zinc-700">
+                    <span class="text-lg">🗓️</span><span>Calendario del telefono<span class="block text-[11px] font-normal text-zinc-400">iPhone, Outlook, Samsung e gli altri (file .ics)</span></span>
+                </button>
+            </div>
+            <p class="text-[11px] text-zinc-500">Se l'ora non c'è, l'evento dura tutto il giorno. Altrimenti dura 2 ore e mezza.</p>
+        </div>
+    </div>
+
+    <!-- MODALE: cambia stanza -->
+    <div id="rooms-modal" hidden class="modal">
+        <div class="modal-panel">
+            <div class="flex items-center justify-between border-b border-zinc-800 pb-3">
+                <h3 class="text-base font-bold text-white">Le tue stanze</h3>
+                <button type="button" data-action="close-modal" class="modal-close" aria-label="Chiudi">✕</button>
+            </div>
+            <div id="rooms-list" class="space-y-2"></div>
+            <button type="button" id="rooms-superadmin-btn" hidden data-action="open-superadmin" class="btn-secondary w-full py-2.5">🛡️ Pannello super admin</button>
+        </div>
+    </div>
+
+    <!-- MODALE: pannello super admin -->
+    <div id="superadmin-modal" hidden class="modal">
+        <div class="modal-panel max-w-lg">
+            <div class="flex items-center justify-between border-b border-zinc-800 pb-3">
+                <div>
+                    <h3 class="text-base font-bold text-white">🛡️ Pannello super admin</h3>
+                    <p class="text-[11px] text-zinc-400">Stanze, subadmin, membri e username</p>
+                </div>
+                <button type="button" data-action="close-modal" class="modal-close" aria-label="Chiudi">✕</button>
+            </div>
+
+            <form id="form-create-room" class="space-y-2.5 rounded-2xl border border-zinc-800 bg-zinc-950/50 p-3.5" novalidate>
+                <h4 class="text-xs font-bold uppercase tracking-wider text-zinc-300">Nuova stanza</h4>
+                <div class="flex gap-2">
+                    <input type="text" id="create-room-name" maxlength="40" class="input flex-1" placeholder="Es. Lavoro, Università..." aria-label="Nome della nuova stanza">
+                    <button type="submit" class="btn-primary shrink-0 px-4 py-2.5">Crea</button>
+                </div>
+                <label class="flex items-center gap-2 text-xs text-zinc-300">
+                    <input type="checkbox" id="create-room-join" checked class="h-4 w-4 accent-amber-500">
+                    Partecipo anch'io (entro nei turni e voto)
+                </label>
+                <p id="create-room-error" hidden class="form-error"></p>
+            </form>
+
+            <div class="space-y-2.5">
+                <div class="flex items-baseline justify-between">
+                    <h4 class="text-xs font-bold uppercase tracking-wider text-zinc-300">Stanze</h4>
+                    <span id="sa-rooms-count" class="text-[11px] text-zinc-500"></span>
+                </div>
+                <div id="sa-rooms" class="space-y-2.5"></div>
+                <p class="text-[11px] text-zinc-500">Per nominare i subadmin, cambiare l'ordine dei turni o creare inviti apri la stanza e usa l'ingranaggio. 👑 = subadmin.</p>
+            </div>
+
+            <div class="space-y-2.5 border-t border-zinc-800 pt-4">
+                <div class="flex items-baseline justify-between">
+                    <h4 class="text-xs font-bold uppercase tracking-wider text-zinc-300">Utenti</h4>
+                    <span id="sa-users-count" class="text-[11px] text-zinc-500"></span>
+                </div>
+                <div id="sa-users" class="space-y-1.5"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODALE: cambia username di un utente (super admin) -->
+    <div id="rename-modal" hidden class="modal modal-center">
+        <div class="modal-panel max-w-sm">
+            <h3 class="text-base font-bold text-white">Cambia username</h3>
+            <p class="text-xs text-zinc-400">Username attuale: <span id="rename-current" class="font-semibold text-zinc-200"></span></p>
+            <form id="form-rename" class="space-y-3" novalidate>
+                <div>
+                    <label for="rename-input" class="label">Nuovo username</label>
+                    <input type="text" id="rename-input" maxlength="24" autocapitalize="off" class="input">
+                    <p id="rename-hint" class="mt-1 text-[11px]"></p>
+                </div>
+                <p id="rename-error" hidden class="form-error"></p>
+                <div class="flex gap-2">
+                    <button type="button" data-action="close-modal" class="flex-1 rounded-xl bg-zinc-800 py-2.5 text-xs font-semibold text-zinc-300">Annulla</button>
+                    <button type="submit" class="btn-primary flex-1 py-2.5">Salva</button>
+                </div>
+            </form>
         </div>
     </div>
 

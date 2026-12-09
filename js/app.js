@@ -1,22 +1,32 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
 import {
     initializeAuth,
+    connectAuthEmulator,
     indexedDBLocalPersistence,
     browserLocalPersistence,
     onAuthStateChanged,
     signInWithEmailAndPassword,
     createUserWithEmailAndPassword,
     sendPasswordResetEmail,
+    sendEmailVerification,
+    reauthenticateWithCredential,
+    verifyBeforeUpdateEmail,
+    EmailAuthProvider,
     signOut
 } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
 import {
     initializeFirestore,
+    connectFirestoreEmulator,
     persistentLocalCache,
     persistentMultipleTabManager,
     doc,
     collection,
+    query,
+    where,
     getDoc,
+    getDocs,
     onSnapshot,
+    runTransaction,
     writeBatch,
     setDoc,
     updateDoc,
@@ -25,7 +35,7 @@ import {
     serverTimestamp,
     Timestamp
 } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
-import { firebaseConfig, ROOM_ID, BOOTSTRAP_ADMIN_EMAIL } from "./firebase-config.js";
+import { firebaseConfig, SUPER_ADMIN_EMAIL, LEGACY_ROOM_ID, EMULATORS } from "./firebase-config.js";
 
 // ---------------------------------------------------------------------------
 // Firebase
@@ -40,67 +50,102 @@ const auth = initializeAuth(firebaseApp, {
 
 // Cache locale: l'app si apre subito con gli ultimi dati e funziona anche offline.
 let db;
-try {
-    db = initializeFirestore(firebaseApp, {
-        localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() })
-    });
-} catch (err) {
-    console.warn("Cache offline non disponibile, uso solo la rete:", err);
+if (EMULATORS) {
     db = initializeFirestore(firebaseApp, {});
+    connectAuthEmulator(auth, EMULATORS.auth, { disableWarnings: true });
+    connectFirestoreEmulator(db, EMULATORS.firestoreHost, EMULATORS.firestorePort);
+} else {
+    try {
+        db = initializeFirestore(firebaseApp, {
+            localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() })
+        });
+    } catch (err) {
+        console.warn("Cache offline non disponibile, uso solo la rete:", err);
+        db = initializeFirestore(firebaseApp, {});
+    }
 }
 
-const roomRef = doc(db, "rooms", ROOM_ID);
-const profilesCol = collection(db, "rooms", ROOM_ID, "profiles");
-const weeksCol = collection(db, "rooms", ROOM_ID, "weeks");
-const ratingsCol = collection(db, "rooms", ROOM_ID, "ratings");
-const invitesCol = collection(db, "rooms", ROOM_ID, "invites");
+const usersCol = collection(db, "users");
+const usernamesCol = collection(db, "usernames");
+const roomsCol = collection(db, "rooms");
+const roomDoc = (roomId) => doc(db, "rooms", roomId);
+const roomCol = (roomId, sub) => collection(db, "rooms", roomId, sub);
 
 const INVITE_STORAGE_KEY = "cineclub_pending_invite";
 const PENDING_NAME_KEY = "cineclub_pending_name";
+const ROOM_STORAGE_KEY = "cineclub_current_room";
 const INVITE_DAYS = 7;
+const MOVIE_NIGHT_MINUTES = 150;
 
 // ---------------------------------------------------------------------------
 // Stato
 // ---------------------------------------------------------------------------
 
-const state = {
-    user: null,
-    room: null,
-    profiles: {},
-    weeks: [],
-    ratings: [],
-    invites: [],
-    loaded: { profiles: false, weeks: false, ratings: false },
-    fromCache: false,
-    activeTab: "calendar",
-    selectedVoteWeekId: null,
-    voteOnBehalfOf: null,
-    settingsDraft: null
-};
+function emptyState() {
+    return {
+        user: null,
+        me: null,               // users/{uid}: il proprio username
+        meLoaded: false,
+        rooms: {},              // stanze visibili: le proprie, oppure tutte per il super admin
+        roomsLoaded: false,
+        roomId: null,           // stanza aperta
+        preferRoomId: null,     // stanza da aprire appena compare (appena creata o appena entrato)
+        names: {},              // uid -> username
+        legacyNames: {},        // uid -> nome scelto prima degli username unici
+        weeks: [],
+        ratings: [],
+        invites: [],
+        allUsers: [],           // solo super admin
+        loaded: { weeks: false, ratings: false },
+        fromCache: false,
+        joining: false,
+        autoClaimTried: false,
+        gateMessage: "",
+        activeTab: state?.activeTab || "calendar",
+        selectedVoteWeekId: null,
+        voteOnBehalfOf: null,
+        settingsDraft: null,
+        archiveOpen: false
+    };
+}
 
-const unsub = { room: null, profiles: null, weeks: null, ratings: null, invites: null };
+let state = null;
+state = emptyState();
+
+const unsub = {};
+const nameUnsubs = {};
 
 function stopListener(name) {
     if (unsub[name]) {
         unsub[name]();
-        unsub[name] = null;
+        delete unsub[name];
     }
 }
 
-function stopDataListeners() {
-    ["profiles", "weeks", "ratings", "invites"].forEach(stopListener);
+function stopRoomListeners() {
+    ["weeks", "ratings", "profiles", "invites"].forEach(stopListener);
 }
 
 function stopAllListeners() {
-    stopListener("room");
-    stopDataListeners();
+    Object.keys(unsub).forEach(stopListener);
+    Object.keys(nameUnsubs).forEach((u) => {
+        nameUnsubs[u]();
+        delete nameUnsubs[u];
+    });
 }
 
 const uid = () => state.user?.uid || null;
-const isMember = () => !!(state.room && uid() && state.room.members?.includes(uid()));
-const isAdmin = () => !!(state.room && uid() && state.room.admins?.includes(uid()));
-const memberName = (memberUid) => state.profiles[memberUid]?.name || "Ex membro";
-const myName = () => memberName(uid());
+const room = () => (state.roomId && state.rooms[state.roomId]) || null;
+const isSuperAdmin = () => !!state.user?.emailVerified
+    && (state.user.email || "").trim().toLowerCase() === SUPER_ADMIN_EMAIL.trim().toLowerCase();
+const isMemberOf = (r) => !!(r && uid() && r.members?.includes(uid()));
+const isSubadminOf = (r) => !!(r && uid() && r.admins?.includes(uid()));
+const isMember = () => isMemberOf(room());
+const isRoomAdmin = () => isSubadminOf(room());
+const canManage = () => isSuperAdmin() || isRoomAdmin();
+const canView = () => isSuperAdmin() || isMember();
+const memberName = (memberUid) => state.names[memberUid] || state.legacyNames[memberUid] || (memberUid ? "Ex membro" : "Nessuno");
+const myName = () => state.me?.name || memberName(uid());
 
 // ---------------------------------------------------------------------------
 // Utilità
@@ -122,7 +167,7 @@ function showToast(message) {
     $("toast-msg").textContent = message;
     $("toast-box").hidden = false;
     clearTimeout(showToast.timer);
-    showToast.timer = setTimeout(() => { $("toast-box").hidden = true; }, 2800);
+    showToast.timer = setTimeout(() => { $("toast-box").hidden = true; }, 3200);
 }
 
 function showError(id, message) {
@@ -151,9 +196,10 @@ function authErrorMessage(err) {
         case "auth/user-not-found":
             return "Email o password non corretti.";
         case "auth/invalid-email":
+        case "auth/invalid-new-email":
             return "L'email non è valida.";
         case "auth/email-already-in-use":
-            return "Esiste già un account con questa email. Usa la scheda Accedi.";
+            return "Esiste già un account con questa email.";
         case "auth/weak-password":
             return "La password deve avere almeno 6 caratteri.";
         case "auth/too-many-requests":
@@ -161,7 +207,9 @@ function authErrorMessage(err) {
         case "auth/network-request-failed":
             return "Sei offline o la rete non risponde.";
         case "auth/operation-not-allowed":
-            return "Il login con email e password non è attivo su Firebase.";
+            return "Operazione non attiva su Firebase.";
+        case "auth/requires-recent-login":
+            return "Per sicurezza esci, rientra e riprova.";
         default:
             return "Qualcosa è andato storto. Riprova.";
     }
@@ -184,6 +232,113 @@ async function copyText(text) {
     } catch {
         return false;
     }
+}
+
+function storageGet(key) {
+    try { return localStorage.getItem(key) || ""; } catch { return ""; }
+}
+
+function storageSet(key, value) {
+    try {
+        if (value) localStorage.setItem(key, value);
+        else localStorage.removeItem(key);
+    } catch { /* storage non disponibile */ }
+}
+
+const isIOS = () => /iP(hone|ad|od)/.test(navigator.userAgent)
+    || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const isAndroid = () => /Android/i.test(navigator.userAgent);
+
+// ---------------------------------------------------------------------------
+// Username
+// ---------------------------------------------------------------------------
+
+// Spazi in più tolti: "  Spo   Fabio " diventa "Spo Fabio".
+function normalizeName(raw) {
+    return String(raw || "").trim().replace(/\s+/g, " ");
+}
+
+const nameKey = (name) => normalizeName(name).toLowerCase();
+
+function usernameProblem(name) {
+    if (!name) return "Scrivi uno username.";
+    if (name.length > 24) return "Massimo 24 caratteri.";
+    if (name.includes("/")) return "Lo username non può contenere \"/\".";
+    if (/^\.+$/.test(name) || /^__.*__$/.test(name)) return "Scegli un altro username.";
+    return "";
+}
+
+class UsernameTakenError extends Error {}
+
+// Prende lo username per targetUid (sé stessi, o chiunque se si è super admin) e libera quello
+// vecchio. La transazione garantisce che due persone non prendano lo stesso nome insieme.
+async function claimUsername(rawName, targetUid = uid()) {
+    const name = normalizeName(rawName);
+    const problem = usernameProblem(name);
+    if (problem) throw new Error(problem);
+    const key = nameKey(name);
+    const userRef = doc(usersCol, targetUid);
+    const keyRef = doc(usernamesCol, key);
+
+    await runTransaction(db, async (tx) => {
+        const taken = await tx.get(keyRef);
+        if (taken.exists() && taken.data().uid !== targetUid) throw new UsernameTakenError();
+        const current = await tx.get(userRef);
+        const oldKey = current.exists() ? current.data().nameKey : null;
+        let oldKeySnap = null;
+        if (oldKey && oldKey !== key) oldKeySnap = await tx.get(doc(usernamesCol, oldKey));
+
+        tx.set(userRef, { name, nameKey: key, updatedAt: serverTimestamp() });
+        if (!taken.exists()) tx.set(keyRef, { uid: targetUid });
+        if (oldKeySnap?.exists() && oldKeySnap.data().uid === targetUid) tx.delete(oldKeySnap.ref);
+    });
+    state.names[targetUid] = name;
+    return name;
+}
+
+function claimErrorMessage(err) {
+    if (err instanceof UsernameTakenError) return "Questo username è già in uso: scegline un altro.";
+    if (err?.code === "unavailable") return "Sei offline: riprova quando torna la rete.";
+    if (err?.message && !err.code) return err.message;
+    return "Non sono riuscito a salvare lo username. Riprova.";
+}
+
+// Controllo dal vivo mentre si scrive: "disponibile" o "già in uso".
+function watchUsernameInput(inputId, hintId, ownerUid = () => uid()) {
+    const input = $(inputId);
+    const hint = $(hintId);
+    let timer = null;
+    let seq = 0;
+
+    const check = async () => {
+        const name = normalizeName(input.value);
+        const mySeq = ++seq;
+        if (!name) {
+            hint.textContent = "";
+            return;
+        }
+        const problem = usernameProblem(name);
+        if (problem) {
+            hint.className = "mt-1 text-[11px] text-rose-400";
+            hint.textContent = problem;
+            return;
+        }
+        try {
+            const snap = await getDoc(doc(usernamesCol, nameKey(name)));
+            if (mySeq !== seq) return;
+            const free = !snap.exists() || snap.data().uid === ownerUid();
+            hint.className = `mt-1 text-[11px] ${free ? "text-emerald-400" : "text-rose-400"}`;
+            hint.textContent = free ? "✓ Disponibile" : "✗ Già in uso, scegline un altro";
+        } catch {
+            if (mySeq === seq) hint.textContent = "";
+        }
+    };
+
+    input.addEventListener("input", () => {
+        clearTimeout(timer);
+        timer = setTimeout(check, 350);
+    });
+    return { reset: () => { seq++; hint.textContent = ""; }, check };
 }
 
 // ---------------------------------------------------------------------------
@@ -225,8 +380,111 @@ function weekLabel(startYmd) {
     const m1 = MONTHS[start.getMonth()];
     const m2 = MONTHS[end.getMonth()];
     return m1 === m2
-        ? `${start.getDate()}–${end.getDate()} ${m1}`
-        : `${start.getDate()} ${m1} – ${end.getDate()} ${m2}`;
+        ? `${start.getDate()}-${end.getDate()} ${m1}`
+        : `${start.getDate()} ${m1} - ${end.getDate()} ${m2}`;
+}
+
+const isYmd = (v) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v);
+const isHm = (v) => typeof v === "string" && /^\d{2}:\d{2}$/.test(v);
+
+// "Giovedì 12 dicembre, ore 21:00"
+function eventLabel(week) {
+    if (!isYmd(week.eventDate)) return "";
+    const day = fromYmd(week.eventDate).toLocaleDateString("it-IT", { weekday: "long", day: "numeric", month: "long" });
+    const text = day.charAt(0).toUpperCase() + day.slice(1);
+    return isHm(week.eventTime) ? `${text}, ore ${week.eventTime}` : text;
+}
+
+// ---------------------------------------------------------------------------
+// Aggiungi al calendario (Google Calendar o file .ics per iPhone, Outlook e gli altri)
+// ---------------------------------------------------------------------------
+
+function eventDetails(week) {
+    const r = room();
+    const title = `🎬 ${hasMovie(week) ? week.movieTitle : "Serata cinema"}`;
+    const description = [
+        `${r?.clubName || "Cineclub"}: turno di ${memberName(week.proposerUid)}`,
+        week.notes || ""
+    ].filter(Boolean).join("\n");
+
+    if (isHm(week.eventTime)) {
+        const [y, m, d] = week.eventDate.split("-").map(Number);
+        const [hh, mm] = week.eventTime.split(":").map(Number);
+        const start = new Date(y, m - 1, d, hh, mm);
+        const end = new Date(start.getTime() + MOVIE_NIGHT_MINUTES * 60 * 1000);
+        return { title, description, allDay: false, start, end };
+    }
+    return { title, description, allDay: true, startYmd: week.eventDate, endYmd: addDays(week.eventDate, 1) };
+}
+
+const utcStamp = (date) => date.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
+const compactYmd = (ymd) => ymd.replace(/-/g, "");
+
+function googleCalendarUrl(week) {
+    const ev = eventDetails(week);
+    const dates = ev.allDay
+        ? `${compactYmd(ev.startYmd)}/${compactYmd(ev.endYmd)}`
+        : `${utcStamp(ev.start)}/${utcStamp(ev.end)}`;
+    const params = new URLSearchParams({ action: "TEMPLATE", text: ev.title, dates, details: ev.description });
+    return `https://calendar.google.com/calendar/render?${params}`;
+}
+
+function icsEscape(text) {
+    return String(text).replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
+}
+
+function buildIcs(week) {
+    const ev = eventDetails(week);
+    const lines = [
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "PRODID:-//Cineclub//IT",
+        "CALSCALE:GREGORIAN",
+        "METHOD:PUBLISH",
+        "BEGIN:VEVENT",
+        `UID:${state.roomId}-${week.id}@cineclub`,
+        `DTSTAMP:${utcStamp(new Date())}`,
+        ev.allDay ? `DTSTART;VALUE=DATE:${compactYmd(ev.startYmd)}` : `DTSTART:${utcStamp(ev.start)}`,
+        ev.allDay ? `DTEND;VALUE=DATE:${compactYmd(ev.endYmd)}` : `DTEND:${utcStamp(ev.end)}`,
+        `SUMMARY:${icsEscape(ev.title)}`,
+        `DESCRIPTION:${icsEscape(ev.description)}`,
+        "END:VEVENT",
+        "END:VCALENDAR"
+    ];
+    return lines.join("\r\n");
+}
+
+function downloadIcs(week) {
+    const ics = buildIcs(week);
+    if (isIOS()) {
+        // Safari su iPhone apre il file .ics con la scheda "Aggiungi al calendario".
+        window.location.href = `data:text/calendar;charset=utf-8,${encodeURIComponent(ics)}`;
+        return;
+    }
+    const url = URL.createObjectURL(new Blob([ics], { type: "text/calendar;charset=utf-8" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `cineclub-${week.eventDate}.ics`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+function openCalendarChooser(weekId) {
+    const week = state.weeks.find((w) => w.id === weekId);
+    if (!week || !isYmd(week.eventDate)) return;
+    $("calendar-event-title").textContent = hasMovie(week) ? week.movieTitle : "Serata cinema";
+    $("calendar-event-when").textContent = eventLabel(week);
+    $("calendar-google-link").href = googleCalendarUrl(week);
+    $("calendar-ics-btn").dataset.week = week.id;
+    // L'opzione più comoda per il telefono in uso va per prima.
+    const list = $("calendar-options");
+    const google = $("calendar-google-link");
+    const ics = $("calendar-ics-btn");
+    if (isIOS()) list.append(ics, google);
+    else list.append(google, ics);
+    openModal("calendar-modal");
 }
 
 // ---------------------------------------------------------------------------
@@ -269,6 +527,19 @@ function isOpenFutureWeek(week) {
         && ratingsForWeek(week.id).length === 0;
 }
 
+// Stanze in ordine: prima quelle di cui si fa parte, poi (solo super admin) le altre.
+function roomList() {
+    return Object.entries(state.rooms)
+        .map(([id, r]) => ({ id, ...r }))
+        .sort((a, b) => (isMemberOf(b) - isMemberOf(a)) || (a.clubName || "").localeCompare(b.clubName || ""));
+}
+
+function roleIn(r) {
+    if (isSuperAdmin()) return { icon: "🛡️", label: "Super admin" };
+    if (isSubadminOf(r)) return { icon: "👑", label: "Subadmin" };
+    return { icon: "👤", label: "Membro" };
+}
+
 // ---------------------------------------------------------------------------
 // Schermate
 // ---------------------------------------------------------------------------
@@ -280,33 +551,29 @@ function showScreen(name) {
     $("app").hidden = name !== "app";
 }
 
+// L'invito salvato è { roomId, code }. I vecchi link avevano solo il codice: stanza originale.
 function pendingInvite() {
-    try { return localStorage.getItem(INVITE_STORAGE_KEY) || ""; } catch { return ""; }
-}
-
-function setPendingInvite(code) {
+    const raw = storageGet(INVITE_STORAGE_KEY);
+    if (!raw) return null;
     try {
-        if (code) localStorage.setItem(INVITE_STORAGE_KEY, code);
-        else localStorage.removeItem(INVITE_STORAGE_KEY);
-    } catch { /* storage non disponibile */ }
+        const parsed = JSON.parse(raw);
+        if (parsed?.roomId && parsed?.code) return parsed;
+    } catch { /* formato vecchio */ }
+    return { roomId: LEGACY_ROOM_ID, code: raw };
 }
 
-function pendingName() {
-    try { return localStorage.getItem(PENDING_NAME_KEY) || ""; } catch { return ""; }
+function setPendingInvite(invite) {
+    storageSet(INVITE_STORAGE_KEY, invite ? JSON.stringify(invite) : "");
 }
 
-function setPendingName(name) {
-    try {
-        if (name) localStorage.setItem(PENDING_NAME_KEY, name);
-        else localStorage.removeItem(PENDING_NAME_KEY);
-    } catch { /* storage non disponibile */ }
-}
+const pendingName = () => storageGet(PENDING_NAME_KEY);
+const setPendingName = (name) => storageSet(PENDING_NAME_KEY, name);
 
-// Il link d'invito è index.html#invito=CODICE: lo salvo e pulisco l'indirizzo.
+// Il link d'invito è index.html#invito=STANZA.CODICE (o #invito=CODICE per i vecchi link).
 function captureInviteFromUrl() {
-    const match = window.location.hash.match(/invito=([A-Za-z0-9]+)/);
+    const match = window.location.hash.match(/invito=([A-Za-z0-9_-]+)(?:\.([A-Za-z0-9]+))?/);
     if (match) {
-        setPendingInvite(match[1]);
+        setPendingInvite(match[2] ? { roomId: match[1], code: match[2] } : { roomId: LEGACY_ROOM_ID, code: match[1] });
         history.replaceState(null, "", window.location.pathname + window.location.search);
     }
     return !!match;
@@ -316,8 +583,7 @@ function captureInviteFromUrl() {
 window.addEventListener("hashchange", () => {
     if (!captureInviteFromUrl()) return;
     if (!state.user) renderAuthScreen();
-    else if (state.room && !isMember()) handleNotMember();
-    else if (!state.room) subscribeRoom();
+    else route();
 });
 
 function setAuthTab(tab) {
@@ -342,24 +608,20 @@ function renderAuthScreen() {
 }
 
 function renderGate(mode, message = "") {
-    $("form-join").hidden = mode !== "join";
-    $("form-setup").hidden = mode !== "setup";
+    $("form-username").hidden = mode !== "username";
+    $("gate-superadmin-btn").hidden = mode !== "no-rooms-super";
     $("gate-account").textContent = state.user?.email ? `Collegato come ${state.user.email}` : "";
     showError("gate-error", message);
 
-    if (mode === "join") {
-        $("gate-title").textContent = "Ci sei quasi!";
-        $("gate-text").textContent = "Scegli il nome con cui ti vedranno gli altri nel cineclub.";
-        if (!$("join-name").value) $("join-name").value = pendingName();
-    } else if (mode === "setup") {
-        $("gate-title").textContent = "Crea il cineclub";
-        $("gate-text").textContent = "Il cineclub non esiste ancora. Sei l'admin: crealo, poi invita gli altri dalle impostazioni.";
-    } else if (mode === "missing") {
-        $("gate-title").textContent = "Cineclub non ancora pronto";
-        $("gate-text").textContent = "L'admin non ha ancora creato il cineclub. Riprova più tardi.";
+    if (mode === "username") {
+        $("gate-title").textContent = "Scegli il tuo username";
+        $("gate-text").textContent = "È il nome con cui ti vedranno gli altri, in tutte le stanze. Ognuno ha il suo: se è già preso te lo dico subito.";
+    } else if (mode === "no-rooms-super") {
+        $("gate-title").textContent = "Nessuna stanza";
+        $("gate-text").textContent = "Sei il super admin: crea la prima stanza dal pannello, poi invita gli altri.";
     } else {
-        $("gate-title").textContent = "Non fai ancora parte del cineclub";
-        $("gate-text").textContent = "Per entrare ti serve un link d'invito: chiedilo all'admin e aprilo da questo dispositivo.";
+        $("gate-title").textContent = "Non fai ancora parte di nessuna stanza";
+        $("gate-text").textContent = "Per entrare ti serve un link d'invito: chiedilo a chi gestisce la stanza e aprilo da questo dispositivo.";
     }
     showScreen("gate");
 }
@@ -369,166 +631,257 @@ function renderGate(mode, message = "") {
 // ---------------------------------------------------------------------------
 
 onAuthStateChanged(auth, (user) => {
-    state.user = user;
     stopAllListeners();
-    state.room = null;
-    state.profiles = {};
-    state.weeks = [];
-    state.ratings = [];
-    state.invites = [];
-    state.loaded = { profiles: false, weeks: false, ratings: false };
+    state = emptyState();
+    state.user = user;
 
     if (!user) {
         renderAuthScreen();
         return;
     }
     showScreen("loading");
-    subscribeRoom();
+    subscribeMe();
+    subscribeRooms();
+    if (isSuperAdmin()) subscribeAllUsers();
 });
 
-function subscribeRoom() {
-    stopListener("room");
-    unsub.room = onSnapshot(roomRef, { includeMetadataChanges: true }, (snap) => {
-        if (!snap.exists()) {
-            if (snap.metadata.fromCache) return; // aspetto la risposta del server
-            state.room = null;
-            stopDataListeners();
-            renderGate(isBootstrapUser() ? "setup" : "missing");
-            return;
-        }
-        state.room = snap.data();
-        if (!isMember()) {
-            stopDataListeners();
-            handleNotMember();
-            return;
-        }
-        // Già membro: un eventuale invito aperto di nuovo non serve più.
-        if (pendingInvite()) setPendingInvite("");
-        if (pendingName()) setPendingName("");
-        startDataListeners();
-        renderApp();
+function subscribeMe() {
+    unsub.me = onSnapshot(doc(usersCol, uid()), { includeMetadataChanges: true }, (snap) => {
+        if (!snap.exists() && snap.metadata.fromCache) return; // aspetto la risposta del server
+        state.me = snap.exists() ? snap.data() : null;
+        state.meLoaded = true;
+        if (state.me) state.names[uid()] = state.me.name;
+        route();
     }, (err) => {
-        state.room = null;
-        stopDataListeners();
-        if (err.code === "permission-denied") {
-            // Caso normale: l'utente non è (o non è più) membro.
-            handleNotMember();
-        } else {
-            console.warn("Lettura del cineclub non riuscita:", err.code || err);
-            renderGate("not-member", "Impossibile collegarsi al cineclub. Controlla la connessione e ricarica la pagina.");
-        }
+        console.warn("Lettura del profilo non riuscita:", err.code || err);
+        renderGate("no-rooms", "Impossibile collegarsi. Controlla la connessione e ricarica la pagina.");
     });
 }
 
-function isBootstrapUser() {
-    const email = (state.user?.email || "").trim().toLowerCase();
-    return !!email && email === BOOTSTRAP_ADMIN_EMAIL.trim().toLowerCase();
+function subscribeRooms() {
+    const q = isSuperAdmin() ? roomsCol : query(roomsCol, where("members", "array-contains", uid()));
+    unsub.rooms = onSnapshot(q, { includeMetadataChanges: true }, (snap) => {
+        if (snap.empty && snap.metadata.fromCache && !state.roomsLoaded) return;
+        state.rooms = {};
+        snap.forEach((d) => { state.rooms[d.id] = d.data(); });
+        state.roomsLoaded = true;
+        route();
+    }, (err) => {
+        console.warn("Lettura delle stanze non riuscita:", err.code || err);
+        state.rooms = {};
+        state.roomsLoaded = true;
+        route();
+    });
 }
 
-function handleNotMember() {
-    const code = pendingInvite();
-    if (!code) {
-        renderGate("not-member");
+function subscribeAllUsers() {
+    unsub.allUsers = onSnapshot(usersCol, (snap) => {
+        state.allUsers = snap.docs.map((d) => ({ uid: d.id, ...d.data() }));
+        state.allUsers.forEach((u) => { state.names[u.uid] = u.name; });
+        if (room()) renderApp();
+        if (!$("superadmin-modal").hidden) renderSuperAdmin();
+    }, listenerError);
+}
+
+// Decide cosa mostrare: username da scegliere, invito da usare, stanza da aprire.
+function route() {
+    if (!state.user || state.joining) return;
+    if (!state.meLoaded || !state.roomsLoaded) {
+        showScreen("loading");
         return;
     }
-    const name = pendingName();
-    if (name) {
-        // Appena registrato dal link d'invito: entro direttamente col nome già scritto.
-        joinWithInvite(code, name);
-    } else {
-        renderGate("join");
+    if (!state.me) {
+        handleMissingUsername();
+        return;
     }
+
+    const invite = pendingInvite();
+    if (invite) {
+        if (isMemberOf(state.rooms[invite.roomId])) {
+            setPendingInvite(null);
+            state.preferRoomId = invite.roomId;
+        } else {
+            joinWithInvite(invite);
+            return;
+        }
+    }
+    if (pendingName()) setPendingName("");
+
+    // Stanza aperta sparita (tolto dal gruppo, stanza eliminata): ne apro un'altra.
+    if (state.roomId && !state.rooms[state.roomId]) {
+        stopRoomListeners();
+        state.roomId = null;
+    }
+    if (state.preferRoomId && state.rooms[state.preferRoomId]) {
+        selectRoom(state.preferRoomId);
+        state.preferRoomId = null;
+    }
+    if (!state.roomId) {
+        const saved = storageGet(ROOM_STORAGE_KEY);
+        const list = roomList();
+        const next = (saved && state.rooms[saved]) ? saved : list[0]?.id;
+        if (!next) {
+            renderGate(isSuperAdmin() ? "no-rooms-super" : "no-rooms", state.gateMessage);
+            return;
+        }
+        selectRoom(next);
+    }
+    ensureInvitesListener();
+    renderApp();
 }
 
-async function joinWithInvite(code, name) {
+// Niente username ancora: chi si è appena registrato o chi aveva già un nome nella prima stanza
+// lo riceve in automatico, se è libero. Altrimenti lo sceglie.
+async function handleMissingUsername() {
+    if (state.claiming) return;
+    if (state.autoClaimTried) {
+        renderGate("username", state.gateMessage);
+        return;
+    }
+    state.autoClaimTried = true;
+    state.claiming = true;
     showScreen("loading");
-    try {
-        const inviteSnap = await getDoc(doc(invitesCol, code));
-        const invite = inviteSnap.exists() ? inviteSnap.data() : null;
-        if (!invite || invite.revoked || invite.expiresAt.toMillis() < Date.now()) {
-            setPendingInvite("");
+
+    let candidate = pendingName();
+    if (!candidate) {
+        try {
+            const legacy = await getDoc(doc(db, "rooms", LEGACY_ROOM_ID, "profiles", uid()));
+            candidate = legacy.exists() ? legacy.data().name || "" : "";
+        } catch { /* nessun profilo vecchio */ }
+    }
+    $("username-input").value = normalizeName(candidate);
+
+    if (candidate) {
+        try {
+            await claimUsername(candidate);
             setPendingName("");
-            renderGate("not-member", "Il link d'invito è scaduto o è stato revocato. Chiedine uno nuovo all'admin.");
+            state.claiming = false;
+            return; // il listener del profilo rifà route()
+        } catch (err) {
+            state.gateMessage = err instanceof UsernameTakenError
+                ? `"${normalizeName(candidate)}" è già in uso da un'altra persona: scegli un username diverso.`
+                : claimErrorMessage(err);
+        }
+    }
+    state.claiming = false;
+    if (state.me) return;
+    renderGate("username", state.gateMessage);
+    usernameWatchers.gate.check();
+}
+
+async function joinWithInvite(invite) {
+    state.joining = true;
+    showScreen("loading");
+    const { roomId, code } = invite;
+    try {
+        const inviteSnap = await getDoc(doc(db, "rooms", roomId, "invites", code));
+        const data = inviteSnap.exists() ? inviteSnap.data() : null;
+        if (!data || data.revoked || data.expiresAt.toMillis() < Date.now()) {
+            setPendingInvite(null);
+            state.gateMessage = "Il link d'invito è scaduto o è stato revocato. Chiedine uno nuovo.";
+            showToast(state.gateMessage);
             return;
         }
 
-        const profileRef = doc(profilesCol, state.user.uid);
+        const profileRef = doc(db, "rooms", roomId, "profiles", uid());
         const existing = await getDoc(profileRef);
         const batch = writeBatch(db);
-        if (existing.exists()) {
-            batch.update(profileRef, { name, inviteCode: code });
-        } else {
-            batch.set(profileRef, { name, inviteCode: code, joinedAt: serverTimestamp() });
-        }
-        batch.update(roomRef, { members: arrayUnion(state.user.uid) });
+        if (existing.exists()) batch.update(profileRef, { inviteCode: code });
+        else batch.set(profileRef, { inviteCode: code, joinedAt: serverTimestamp() });
+        batch.update(roomDoc(roomId), { members: arrayUnion(uid()) });
         await batch.commit();
 
-        setPendingInvite("");
-        setPendingName("");
-        showToast(`Benvenuto/a ${name}!`);
-        subscribeRoom();
+        setPendingInvite(null);
+        state.preferRoomId = roomId;
+        state.gateMessage = "";
+        showToast(`Benvenuto/a${data.roomName ? ` in ${data.roomName}` : ""}!`);
     } catch (err) {
         console.error("Ingresso con invito non riuscito:", err);
-        renderGate("join", "Non sono riuscito a farti entrare. Il link potrebbe non essere più valido: chiedine uno nuovo all'admin.");
+        setPendingInvite(null);
+        state.gateMessage = "Non sono riuscito a farti entrare. Il link potrebbe non essere più valido: chiedine uno nuovo.";
+        showToast(state.gateMessage);
+    } finally {
+        state.joining = false;
+        route();
     }
 }
 
-async function createClub(clubName, name) {
-    showScreen("loading");
-    try {
-        const batch = writeBatch(db);
-        batch.set(roomRef, {
-            clubName,
-            members: [state.user.uid],
-            admins: [state.user.uid],
-            createdAt: serverTimestamp(),
-            createdBy: state.user.uid
-        });
-        batch.set(doc(profilesCol, state.user.uid), { name, joinedAt: serverTimestamp() });
-        await batch.commit();
-        showToast("Cineclub creato! Ora invita gli altri dalle impostazioni.");
-        subscribeRoom();
-    } catch (err) {
-        console.error("Creazione cineclub non riuscita:", err);
-        renderGate("setup", "Creazione non riuscita. Controlla che le regole Firestore siano pubblicate e che l'email admin coincida.");
-    }
+function selectRoom(roomId) {
+    if (roomId === state.roomId) return;
+    stopRoomListeners();
+    state.roomId = roomId;
+    state.weeks = [];
+    state.ratings = [];
+    state.invites = [];
+    state.legacyNames = {};
+    state.loaded = { weeks: false, ratings: false };
+    state.selectedVoteWeekId = null;
+    state.voteOnBehalfOf = null;
+    storageSet(ROOM_STORAGE_KEY, roomId);
+    startRoomListeners(roomId);
 }
 
-function startDataListeners() {
-    if (!unsub.profiles) {
-        unsub.profiles = onSnapshot(profilesCol, (snap) => {
-            state.profiles = {};
-            snap.forEach((d) => { state.profiles[d.id] = d.data(); });
-            state.loaded.profiles = true;
-            renderApp();
-        }, listenerError);
-    }
-    if (!unsub.weeks) {
-        unsub.weeks = onSnapshot(weeksCol, { includeMetadataChanges: true }, (snap) => {
-            state.weeks = snap.docs
-                .map((d) => ({ id: d.id, ...d.data() }))
-                .filter((w) => typeof w.startDate === "string");
-            state.fromCache = snap.metadata.fromCache;
-            state.loaded.weeks = true;
-            renderApp();
-        }, listenerError);
-    }
-    if (!unsub.ratings) {
-        unsub.ratings = onSnapshot(ratingsCol, (snap) => {
-            state.ratings = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-            state.loaded.ratings = true;
-            renderApp();
-        }, listenerError);
-    }
-    if (isAdmin() && !unsub.invites) {
-        unsub.invites = onSnapshot(invitesCol, (snap) => {
+function startRoomListeners(roomId) {
+    const current = () => state.roomId === roomId;
+    unsub.weeks = onSnapshot(roomCol(roomId, "weeks"), { includeMetadataChanges: true }, (snap) => {
+        if (!current()) return;
+        state.weeks = snap.docs
+            .map((d) => ({ id: d.id, ...d.data() }))
+            .filter((w) => typeof w.startDate === "string");
+        state.fromCache = snap.metadata.fromCache;
+        state.loaded.weeks = true;
+        renderApp();
+    }, listenerError);
+    unsub.ratings = onSnapshot(roomCol(roomId, "ratings"), (snap) => {
+        if (!current()) return;
+        state.ratings = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        state.loaded.ratings = true;
+        renderApp();
+    }, listenerError);
+    // I profili della stanza servono solo per i nomi di chi non ha ancora scelto lo username.
+    unsub.profiles = onSnapshot(roomCol(roomId, "profiles"), (snap) => {
+        if (!current()) return;
+        state.legacyNames = {};
+        snap.forEach((d) => { if (d.data().name) state.legacyNames[d.id] = d.data().name; });
+        renderApp();
+    }, listenerError);
+}
+
+function ensureInvitesListener() {
+    if (canManage() && !unsub.invites && state.roomId) {
+        const roomId = state.roomId;
+        unsub.invites = onSnapshot(roomCol(roomId, "invites"), (snap) => {
+            if (state.roomId !== roomId) return;
             state.invites = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
             renderInvites();
         }, listenerError);
-    } else if (!isAdmin()) {
+    } else if (!canManage()) {
         stopListener("invites");
         state.invites = [];
     }
+}
+
+// Username dei membri della stanza aperta (il super admin li riceve già tutti).
+function syncNameListeners() {
+    if (isSuperAdmin() || !room()) return;
+    const wanted = new Set([
+        ...room().members,
+        ...state.weeks.map((w) => w.proposerUid),
+        ...state.ratings.map((r) => r.uid)
+    ].filter(Boolean));
+    wanted.forEach((u) => {
+        if (nameUnsubs[u]) return;
+        nameUnsubs[u] = onSnapshot(doc(usersCol, u), (snap) => {
+            if (snap.exists()) state.names[u] = snap.data().name;
+            else delete state.names[u];
+            renderAppSoon();
+        }, () => { /* utente non leggibile: resta il nome di riserva */ });
+    });
+}
+
+function renderAppSoon() {
+    clearTimeout(renderAppSoon.timer);
+    renderAppSoon.timer = setTimeout(renderApp, 30);
 }
 
 function listenerError(err) {
@@ -540,28 +893,38 @@ function listenerError(err) {
 // ---------------------------------------------------------------------------
 
 function renderApp() {
-    if (!isMember()) return;
-    const { profiles, weeks, ratings } = state.loaded;
-    if (!profiles || !weeks || !ratings) {
+    if (!state.me || !room() || !canView()) return;
+    if (!state.loaded.weeks || !state.loaded.ratings) {
         showScreen("loading");
         return;
     }
     showScreen("app");
+    syncNameListeners();
 
-    const admin = isAdmin();
-    $("header-club-name").textContent = state.room.clubName || "Cineclub";
-    document.title = state.room.clubName || "Cineclub";
+    const r = room();
+    const manage = canManage();
+    const role = roleIn(r);
+    const many = roomList().length > 1 || isSuperAdmin();
+    $("header-club-name").textContent = r.clubName || "Cineclub";
+    $("header-room-caret").hidden = !many;
+    $("header-room-btn").disabled = !many;
+    document.title = r.clubName || "Cineclub";
     $("header-user-name").textContent = myName();
-    $("header-role-icon").textContent = admin ? "👑" : "👤";
-    $("admin-week-controls").hidden = !admin;
-    $("calendar-subtitle").textContent = admin
-        ? "Sei admin: aggiungi settimane, assegna i turni e gestisci il gruppo"
-        : "Proponi il film quando è il tuo turno";
+    $("header-role-icon").textContent = role.icon;
+    $("superadmin-btn").hidden = !isSuperAdmin();
+    $("admin-week-controls").hidden = !manage;
+    $("calendar-subtitle").textContent = !isMember() && isSuperAdmin()
+        ? "Non partecipi a questa stanza: la vedi e la gestisci da super admin"
+        : manage
+            ? "Gestisci tu questa stanza: aggiungi settimane, assegna i turni e gestisci il gruppo"
+            : "Proponi il film quando è il tuo turno";
 
     renderSyncStatus();
     renderCalendar();
     renderVoting();
     renderLeaderboard();
+    if (!$("superadmin-modal").hidden) renderSuperAdmin();
+    if (!$("rooms-modal").hidden) renderRoomsModal();
 }
 
 function renderSyncStatus() {
@@ -570,8 +933,8 @@ function renderSyncStatus() {
     $("sync-status").textContent = online ? "Sincronizzato" : "Offline: mostro gli ultimi dati salvati";
 }
 
-window.addEventListener("online", () => isMember() && renderSyncStatus());
-window.addEventListener("offline", () => isMember() && renderSyncStatus());
+window.addEventListener("online", () => room() && renderSyncStatus());
+window.addEventListener("offline", () => room() && renderSyncStatus());
 
 const STATUS = {
     da_proporre: { label: "Da proporre", cls: "border-amber-500/30 bg-amber-500/15 text-amber-400" },
@@ -579,12 +942,16 @@ const STATUS = {
     visto: { label: "Visto ✓", cls: "border-emerald-500/30 bg-emerald-500/15 text-emerald-400" }
 };
 
+const CALENDAR_PLUS_ICON = `<svg class="h-3.5 w-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18M12 13v6M9 16h6"/></svg>`;
+
 function weekCard(week, number, isCurrent) {
-    const admin = isAdmin();
+    const manage = canManage();
     const st = STATUS[week.status] || STATUS.da_proporre;
     const movie = hasMovie(week);
     const stats = weekStats(week.id);
     const mine = week.proposerUid === uid();
+    const when = eventLabel(week);
+    const canEdit = manage || isMember();
 
     return `
     <article class="card space-y-3 p-4 shadow-md transition ${isCurrent ? "border-amber-500/60 ring-1 ring-amber-500/30" : "hover:border-zinc-700"}">
@@ -596,7 +963,7 @@ function weekCard(week, number, isCurrent) {
             </div>
             <div class="flex shrink-0 items-center gap-1.5">
                 <span class="rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${st.cls}">${st.label}</span>
-                ${admin ? `
+                ${manage ? `
                 <button type="button" data-action="delete-week" data-week="${escapeHtml(week.id)}" title="Elimina settimana" aria-label="Elimina settimana" class="rounded-lg border border-zinc-700/70 bg-zinc-800/90 p-1.5 text-zinc-400 transition hover:bg-rose-950/80 hover:text-rose-400">
                     <svg class="h-3.5 w-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
                 </button>` : ""}
@@ -611,9 +978,14 @@ function weekCard(week, number, isCurrent) {
             ${movie
                 ? `<h3 class="pt-0.5 text-base font-extrabold tracking-tight text-white">🎬 ${escapeHtml(week.movieTitle)}</h3>`
                 : `<p class="pt-0.5 text-sm italic text-zinc-500">Nessun film ancora proposto...</p>`}
+            ${when ? `
+            <div class="flex items-center justify-between gap-2 rounded-xl border border-zinc-800 bg-zinc-800/60 py-1.5 pl-3 pr-1.5 text-xs text-zinc-200">
+                <span class="flex items-center gap-1.5 font-semibold"><span class="text-amber-400">📅</span>${escapeHtml(when)}</span>
+                <button type="button" data-action="add-calendar" data-week="${escapeHtml(week.id)}" title="Aggiungi al calendario" aria-label="Aggiungi al calendario" class="flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-amber-400 transition hover:bg-zinc-700/70">${CALENDAR_PLUS_ICON}<span class="hidden min-[380px]:inline">Calendario</span></button>
+            </div>` : ""}
             ${week.notes ? `
-            <p class="flex items-start gap-1.5 rounded-xl border border-zinc-800 bg-zinc-800/60 px-3 py-2 text-xs text-zinc-300">
-                <span class="text-amber-400">📅</span><span>${escapeHtml(week.notes)}</span>
+            <p class="flex items-start gap-1.5 rounded-xl border border-zinc-800 bg-zinc-800/40 px-3 py-2 text-xs text-zinc-300">
+                <span class="text-zinc-500">📝</span><span>${escapeHtml(week.notes)}</span>
             </p>` : ""}
         </div>
 
@@ -621,7 +993,7 @@ function weekCard(week, number, isCurrent) {
             <span class="text-[11px] text-zinc-500">${stats.count ? `Media ${stats.avg.toFixed(1)} su ${stats.count} ${stats.count === 1 ? "voto" : "voti"}` : ""}</span>
             <div class="flex items-center gap-2">
                 ${week.status === "visto" && movie ? `<button type="button" data-action="jump-to-vote" data-week="${escapeHtml(week.id)}" class="btn-secondary py-1.5 text-amber-400">★ Vota</button>` : ""}
-                <button type="button" data-action="edit-week" data-week="${escapeHtml(week.id)}" class="btn-secondary py-1.5">${movie ? "Modifica" : "+ Proponi film"}</button>
+                ${canEdit ? `<button type="button" data-action="edit-week" data-week="${escapeHtml(week.id)}" class="btn-secondary py-1.5">${movie ? "Modifica" : "+ Proponi film"}</button>` : ""}
             </div>
         </div>
     </article>`;
@@ -636,9 +1008,9 @@ function renderCalendar() {
         container.innerHTML = `
             <div class="card space-y-3 p-8 text-center">
                 <p class="text-sm text-zinc-400">Nessuna settimana in calendario.</p>
-                ${isAdmin()
+                ${canManage()
                     ? `<button type="button" data-action="append-weeks" data-count="4" class="btn-primary px-4 py-2 text-xs">+ Crea le prossime 4 settimane</button>`
-                    : `<p class="text-xs text-zinc-500">L'admin deve ancora creare il calendario.</p>`}
+                    : `<p class="text-xs text-zinc-500">Chi gestisce la stanza deve ancora creare il calendario.</p>`}
             </div>`;
         return;
     }
@@ -652,7 +1024,7 @@ function renderCalendar() {
 
     const upcomingHtml = upcoming.length
         ? upcoming.map(({ week, number }) => weekCard(week, number, week.startDate === monday)).join("")
-        : `<div class="card p-6 text-center text-sm text-zinc-400">Nessuna settimana in programma.${isAdmin() ? " Aggiungine qualcuna dal tasto in alto." : ""}</div>`;
+        : `<div class="card p-6 text-center text-sm text-zinc-400">Nessuna settimana in programma.${canManage() ? " Aggiungine qualcuna dal tasto in alto." : ""}</div>`;
 
     const pastHtml = past.length ? `
         <details class="group card p-3" ${state.archiveOpen ? "open" : ""} data-archive>
@@ -705,12 +1077,14 @@ function renderVotingCard() {
         return;
     }
 
-    const admin = isAdmin();
+    const manage = canManage();
     const stats = weekStats(week.id);
-    const members = state.room.members;
+    const members = room().members;
     const ratings = ratingsForWeek(week.id);
 
-    if (!admin || !members.includes(state.voteOnBehalfOf)) state.voteOnBehalfOf = uid();
+    if (!manage || !members.includes(state.voteOnBehalfOf)) {
+        state.voteOnBehalfOf = members.includes(uid()) || !manage ? uid() : members[0] || null;
+    }
     const voterUid = state.voteOnBehalfOf;
     const existing = ratings.find((r) => r.uid === voterUid);
     const score = existing ? existing.score : 7;
@@ -722,7 +1096,7 @@ function renderVotingCard() {
                 <h3 class="truncate text-base font-extrabold text-white">${escapeHtml(week.movieTitle)}</h3>
             </div>
             <div class="shrink-0 text-right">
-                <div class="text-2xl font-black text-amber-400">${stats.avg !== null ? stats.avg.toFixed(1) : "–"}</div>
+                <div class="text-2xl font-black text-amber-400">${stats.avg !== null ? stats.avg.toFixed(1) : "-"}</div>
                 <div class="text-[10px] uppercase tracking-wider text-zinc-400">Media / 10</div>
             </div>
         </div>`;
@@ -732,18 +1106,20 @@ function renderVotingCard() {
         form = `
             <div class="space-y-3 rounded-2xl border border-zinc-800 bg-zinc-950/60 p-4 text-center">
                 <p class="text-xs text-zinc-300">Si vota dopo la visione. Quando avete visto il film, segnatelo come visto e si aprono i voti.</p>
-                <button type="button" data-action="mark-seen" data-week="${escapeHtml(week.id)}" class="btn-secondary py-2 text-emerald-400">Segna come visto ✓</button>
+                ${isMember() || manage ? `<button type="button" data-action="mark-seen" data-week="${escapeHtml(week.id)}" class="btn-secondary py-2 text-emerald-400">Segna come visto ✓</button>` : ""}
             </div>`;
+    } else if (!voterUid) {
+        form = `<p class="py-3 text-center text-xs text-zinc-400">Nella stanza non c'è ancora nessuno che possa votare.</p>`;
     } else {
         form = `
             <div class="space-y-3 pt-1">
-                ${admin ? `
+                ${manage ? `
                 <div>
                     <label for="vote-on-behalf" class="label">Voto di</label>
                     <select id="vote-on-behalf" class="input font-semibold">
                         ${members.map((m) => `<option value="${escapeHtml(m)}" ${m === voterUid ? "selected" : ""}>${escapeHtml(memberName(m))}${m === uid() ? " (tu)" : ""}</option>`).join("")}
                     </select>
-                    <p class="mt-1 text-[11px] text-zinc-500">Da admin puoi registrare il voto anche per chi non usa l'app.</p>
+                    <p class="mt-1 text-[11px] text-zinc-500">Puoi registrare il voto anche per chi non usa l'app.</p>
                 </div>` : ""}
                 <div class="space-y-2 rounded-2xl border border-zinc-800 bg-zinc-950/60 p-3.5">
                     <div class="flex items-center justify-between">
@@ -821,7 +1197,7 @@ function renderLeaderboard() {
         }).join("");
 
     const byProposer = {};
-    state.room.members.forEach((m) => { byProposer[m] = []; });
+    room().members.forEach((m) => { byProposer[m] = []; });
     rated.forEach(({ week, stats }) => {
         (byProposer[week.proposerUid] ||= []).push(stats.avg);
     });
@@ -829,7 +1205,9 @@ function renderLeaderboard() {
         .map(([m, avgs]) => ({ m, count: avgs.length, avg: avgs.length ? avgs.reduce((a, b) => a + b, 0) / avgs.length : null }))
         .sort((a, b) => (b.avg ?? -1) - (a.avg ?? -1));
 
-    $("proposer-ranking-list").innerHTML = proposers.map((p, i) => `
+    $("proposer-ranking-list").innerHTML = proposers.length === 0
+        ? `<p class="py-2 text-xs text-zinc-500">Nessun membro nella stanza.</p>`
+        : proposers.map((p, i) => `
         <div class="flex items-center justify-between rounded-xl border border-zinc-800 bg-zinc-800/50 p-3">
             <div>
                 <span class="text-xs font-bold text-white">${i + 1}. ${escapeHtml(memberName(p.m))}</span>
@@ -853,7 +1231,7 @@ function renderLeaderboard() {
     const tile = (title, cls, who, detail) => `
         <div class="card space-y-1 p-3.5">
             <div class="text-[11px] font-bold uppercase ${cls}">${title}</div>
-            <div class="text-sm font-extrabold text-white">${who ? escapeHtml(memberName(who.m)) : "–"}</div>
+            <div class="text-sm font-extrabold text-white">${who ? escapeHtml(memberName(who.m)) : "-"}</div>
             <div class="text-[11px] text-zinc-400">${who ? detail(who) : "Serve qualche voto in più"}</div>
         </div>`;
 
@@ -903,29 +1281,38 @@ function confirmAction(title, description, label, onConfirm) {
     openModal("confirm-modal");
 }
 
+// --- Settimane ---------------------------------------------------------------
+
 function openEditWeek(weekId) {
     const week = state.weeks.find((w) => w.id === weekId);
     if (!week) return;
-    const admin = isAdmin();
+    const manage = canManage();
 
     $("edit-week-id").value = week.id;
     $("modal-week-badge").textContent = `Settimana ${weekNumber(week.id)}`;
     $("modal-week-dates").textContent = weekLabel(week.startDate);
 
-    const options = [...new Set([...state.room.members, week.proposerUid].filter(Boolean))];
+    const options = [...new Set([...room().members, week.proposerUid].filter(Boolean))];
     const proposer = $("edit-week-proposer");
-    proposer.innerHTML = options.map((m) =>
-        `<option value="${escapeHtml(m)}" ${m === week.proposerUid ? "selected" : ""}>${escapeHtml(memberName(m))}</option>`
-    ).join("");
-    proposer.disabled = !admin;
-    $("proposer-lock-hint").hidden = admin;
-    $("delete-week-btn").hidden = !admin;
+    proposer.innerHTML = options.length
+        ? options.map((m) => `<option value="${escapeHtml(m)}" ${m === week.proposerUid ? "selected" : ""}>${escapeHtml(memberName(m))}</option>`).join("")
+        : `<option value="">Nessun membro</option>`;
+    proposer.disabled = !manage;
+    $("proposer-lock-hint").hidden = manage;
+    $("delete-week-btn").hidden = !manage;
 
+    // Il giorno si sceglie dentro la settimana: il selettore si apre già sulle date giuste.
+    const dateInput = $("edit-week-date");
+    dateInput.min = week.startDate;
+    dateInput.max = addDays(week.startDate, 6);
+    dateInput.value = isYmd(week.eventDate) ? week.eventDate : "";
+    $("edit-week-time").value = isHm(week.eventTime) ? week.eventTime : "";
     $("edit-week-movie").value = week.movieTitle || "";
     $("edit-week-notes").value = week.notes || "";
     document.querySelectorAll('input[name="week-status"]').forEach((r) => {
         r.checked = r.value === (week.status || "da_proporre");
     });
+    showError("week-error", "");
     openModal("edit-week-modal");
 }
 
@@ -936,16 +1323,34 @@ async function saveWeek() {
 
     const movieTitle = $("edit-week-movie").value.trim();
     const notes = $("edit-week-notes").value.trim();
+    const eventDate = $("edit-week-date").value;
+    const eventTime = $("edit-week-time").value;
+    if (eventDate && (!isYmd(eventDate) || eventDate < week.startDate || eventDate > addDays(week.startDate, 6))) {
+        showError("week-error", `Scegli un giorno tra ${weekLabel(week.startDate)}.`);
+        return;
+    }
+    if (eventTime && !eventDate) {
+        showError("week-error", "Hai messo l'ora: scegli anche il giorno.");
+        return;
+    }
     let status = document.querySelector('input[name="week-status"]:checked')?.value || "da_proporre";
     if (movieTitle && status === "da_proporre") status = "in_programma";
     if (!movieTitle) status = "da_proporre";
 
-    const update = { movieTitle, notes, status, updatedAt: serverTimestamp(), updatedBy: uid() };
-    if (isAdmin()) update.proposerUid = $("edit-week-proposer").value;
+    const update = {
+        movieTitle,
+        eventDate: eventDate || "",
+        eventTime: eventDate && isHm(eventTime) ? eventTime : "",
+        notes,
+        status,
+        updatedAt: serverTimestamp(),
+        updatedBy: uid()
+    };
+    if (canManage() && $("edit-week-proposer").value) update.proposerUid = $("edit-week-proposer").value;
 
     closeModal("edit-week-modal");
     try {
-        await updateDoc(doc(weeksCol, id), update);
+        await updateDoc(doc(roomCol(state.roomId, "weeks"), id), update);
         showToast("Settimana aggiornata!");
     } catch (err) {
         console.error(err);
@@ -954,18 +1359,19 @@ async function saveWeek() {
 }
 
 function requestDeleteWeek(weekId) {
-    if (!isAdmin()) return;
+    if (!canManage()) return;
     const week = state.weeks.find((w) => w.id === weekId);
     if (!week) return;
     const votes = ratingsForWeek(weekId).length;
+    const roomId = state.roomId;
     confirmAction(
         "Elimina settimana",
         `Vuoi eliminare la settimana ${weekLabel(week.startDate)}${hasMovie(week) ? ` (${week.movieTitle})` : ""}?${votes ? ` Verranno cancellati anche ${votes} ${votes === 1 ? "voto" : "voti"}.` : ""}`,
         "Elimina",
         async () => {
             const batch = writeBatch(db);
-            ratingsForWeek(weekId).forEach((r) => batch.delete(doc(ratingsCol, r.id)));
-            batch.delete(doc(weeksCol, weekId));
+            ratingsForWeek(weekId).forEach((r) => batch.delete(doc(roomCol(roomId, "ratings"), r.id)));
+            batch.delete(doc(roomCol(roomId, "weeks"), weekId));
             closeModal("edit-week-modal");
             try {
                 await batch.commit();
@@ -979,14 +1385,19 @@ function requestDeleteWeek(weekId) {
 }
 
 async function appendWeeks(count) {
-    if (!isAdmin()) return;
-    const members = state.room.members;
+    if (!canManage()) return;
+    const members = room().members;
+    if (!members.length) {
+        showToast("La stanza non ha ancora membri: invita qualcuno prima di creare i turni.");
+        return;
+    }
     const weeks = sortedWeeks();
     const last = weeks[weeks.length - 1];
     let start = last ? addDays(last.startDate, 7) : currentMonday();
     if (start < currentMonday()) start = currentMonday();
     let previous = last?.proposerUid || "";
 
+    const weeksCol = roomCol(state.roomId, "weeks");
     const batch = writeBatch(db);
     for (let i = 0; i < count; i++) {
         const proposerUid = nextInRotation(previous, members);
@@ -994,6 +1405,8 @@ async function appendWeeks(count) {
             startDate: addDays(start, i * 7),
             proposerUid,
             movieTitle: "",
+            eventDate: "",
+            eventTime: "",
             notes: "",
             status: "da_proporre",
             createdAt: serverTimestamp(),
@@ -1012,12 +1425,13 @@ async function appendWeeks(count) {
 }
 
 function clearFutureWeeks() {
-    if (!isAdmin()) return;
+    if (!canManage()) return;
     const targets = state.weeks.filter(isOpenFutureWeek);
     if (targets.length === 0) {
         showToast("Non ci sono settimane future vuote da togliere.");
         return;
     }
+    const weeksCol = roomCol(state.roomId, "weeks");
     confirmAction(
         "Svuota settimane future",
         `Tolgo ${targets.length} ${targets.length === 1 ? "settimana futura" : "settimane future"} senza film né voti. Lo storico resta com'è.`,
@@ -1036,12 +1450,14 @@ function clearFutureWeeks() {
     );
 }
 
+// --- Voti ---------------------------------------------------------------------
+
 async function submitVote(weekId) {
-    const voterUid = isAdmin() ? state.voteOnBehalfOf || uid() : uid();
+    const voterUid = canManage() ? state.voteOnBehalfOf || uid() : uid();
     const score = parseFloat($("vote-score").value);
     const comment = $("vote-comment").value.trim();
     try {
-        await setDoc(doc(ratingsCol, `${weekId}_${voterUid}`), {
+        await setDoc(doc(roomCol(state.roomId, "ratings"), `${weekId}_${voterUid}`), {
             weekId,
             uid: voterUid,
             score,
@@ -1060,7 +1476,7 @@ async function submitVote(weekId) {
 
 async function deleteVote(weekId, voterUid) {
     try {
-        await deleteDoc(doc(ratingsCol, `${weekId}_${voterUid}`));
+        await deleteDoc(doc(roomCol(state.roomId, "ratings"), `${weekId}_${voterUid}`));
         showToast("Voto rimosso");
     } catch (err) {
         console.error(err);
@@ -1070,7 +1486,7 @@ async function deleteVote(weekId, voterUid) {
 
 async function markSeen(weekId) {
     try {
-        await updateDoc(doc(weeksCol, weekId), { status: "visto", updatedAt: serverTimestamp(), updatedBy: uid() });
+        await updateDoc(doc(roomCol(state.roomId, "weeks"), weekId), { status: "visto", updatedAt: serverTimestamp(), updatedBy: uid() });
         showToast("Segnato come visto: ora si vota!");
     } catch (err) {
         console.error(err);
@@ -1078,25 +1494,78 @@ async function markSeen(weekId) {
     }
 }
 
-// --- Profilo ---------------------------------------------------------------
+// --- Profilo -----------------------------------------------------------------
 
 function openProfile() {
+    const r = room();
     $("profile-name").value = myName();
+    usernameWatchers.profile.reset();
     $("profile-email").textContent = state.user?.email || "";
-    $("profile-role").textContent = isAdmin() ? "👑 Sei admin del cineclub." : "👤 Sei membro del cineclub.";
+    $("profile-role").textContent = isSuperAdmin()
+        ? "🛡️ Sei il super admin: vedi e gestisci tutte le stanze."
+        : isSubadminOf(r)
+            ? `👑 Sei subadmin di ${r.clubName || "questa stanza"}.`
+            : `👤 Sei membro di ${r?.clubName || "questa stanza"}.`;
+
+    const email = (state.user?.email || "").trim().toLowerCase();
+    const superPending = email === SUPER_ADMIN_EMAIL.toLowerCase() && !state.user.emailVerified;
+    $("profile-verify-box").hidden = !superPending;
+    $("form-email").hidden = true;
+    $("email-new").value = "";
+    $("email-password").value = "";
+    showError("email-error", "");
+    showError("profile-error", "");
     openModal("profile-modal");
 }
 
 async function saveProfile() {
-    const name = $("profile-name").value.trim();
-    if (!name) return;
-    try {
-        await updateDoc(doc(profilesCol, uid()), { name });
+    const form = $("form-profile");
+    const name = normalizeName($("profile-name").value);
+    if (name === state.me?.name) {
         closeModal("profile-modal");
-        showToast("Nome aggiornato");
+        return;
+    }
+    setBusy(form, true, "Salvo...");
+    try {
+        await claimUsername(name);
+        closeModal("profile-modal");
+        showToast("Username aggiornato");
     } catch (err) {
-        console.error(err);
-        showToast("Non sono riuscito a salvare il nome.");
+        showError("profile-error", claimErrorMessage(err));
+    } finally {
+        setBusy(form, false);
+    }
+}
+
+// Cambio email: Firebase manda un link alla nuova casella e l'email cambia solo quando lo apri.
+async function changeEmail() {
+    const form = $("form-email");
+    const newEmail = $("email-new").value.trim();
+    const password = $("email-password").value;
+    if (!newEmail || !password) {
+        showError("email-error", "Scrivi la nuova email e la password attuale.");
+        return;
+    }
+    showError("email-error", "");
+    setBusy(form, true, "Invio...");
+    try {
+        await reauthenticateWithCredential(state.user, EmailAuthProvider.credential(state.user.email, password));
+        await verifyBeforeUpdateEmail(state.user, newEmail);
+        closeModal("profile-modal");
+        showToast(`Ti ho mandato un link a ${newEmail}: aprilo per confermare, poi accedi con la nuova email.`);
+    } catch (err) {
+        showError("email-error", authErrorMessage(err));
+    } finally {
+        setBusy(form, false);
+    }
+}
+
+async function sendVerification() {
+    try {
+        await sendEmailVerification(state.user);
+        showToast("Ti ho mandato il link di verifica. Dopo averlo aperto, esci e rientra.");
+    } catch (err) {
+        showToast(authErrorMessage(err));
     }
 }
 
@@ -1114,28 +1583,66 @@ async function sendReset(email) {
 }
 
 async function logout() {
-    closeModal("profile-modal");
+    document.querySelectorAll(".modal:not([hidden])").forEach((m) => closeModal(m.id));
     setPendingName("");
     await signOut(auth);
     showToast("Sei uscito.");
 }
 
-// --- Impostazioni ----------------------------------------------------------
+// --- Rinomina utente (super admin) ------------------------------------------
+
+let renameTarget = null;
+
+function openRename(targetUid) {
+    if (!isSuperAdmin()) return;
+    renameTarget = targetUid;
+    $("rename-current").textContent = memberName(targetUid);
+    $("rename-input").value = state.names[targetUid] || state.legacyNames[targetUid] || "";
+    usernameWatchers.rename.reset();
+    showError("rename-error", "");
+    openModal("rename-modal");
+}
+
+async function saveRename() {
+    if (!isSuperAdmin() || !renameTarget) return;
+    const form = $("form-rename");
+    setBusy(form, true, "Salvo...");
+    try {
+        const name = await claimUsername($("rename-input").value, renameTarget);
+        closeModal("rename-modal");
+        showToast(`Username cambiato in ${name}`);
+        renderApp();
+        if (!$("settings-modal").hidden) renderSettingsMembers();
+        if (!$("superadmin-modal").hidden) renderSuperAdmin();
+    } catch (err) {
+        showError("rename-error", claimErrorMessage(err));
+    } finally {
+        setBusy(form, false);
+    }
+}
+
+// --- Impostazioni della stanza ---------------------------------------------
 
 function openSettings() {
-    const admin = isAdmin();
-    $("settings-admin").hidden = !admin;
-    $("settings-member").hidden = admin;
-    $("settings-subtitle").textContent = admin ? "Membri, turni e inviti" : "Informazioni sul gruppo";
+    const r = room();
+    const manage = canManage();
+    $("settings-admin").hidden = !manage;
+    $("settings-member").hidden = manage;
+    $("settings-title").textContent = r.clubName || "Stanza";
+    $("settings-subtitle").textContent = manage ? "Membri, turni e inviti" : "Informazioni sul gruppo";
 
-    if (admin) {
-        $("settings-club-name").value = state.room.clubName || "";
-        state.settingsDraft = { members: [...state.room.members], admins: [...state.room.admins] };
+    if (manage) {
+        $("settings-club-name").value = r.clubName || "";
+        state.settingsDraft = { members: [...r.members], admins: [...(r.admins || [])] };
+        $("settings-admin-hint").textContent = isSuperAdmin()
+            ? "L'ordine decide la rotazione. Salvando, i turni delle settimane future ancora vuote vengono ricalcolati. 👑 = subadmin di questa stanza (tocca per nominarlo o toglierlo), ✎ = cambia username."
+            : "L'ordine decide la rotazione. Salvando, i turni delle settimane future ancora vuote vengono ricalcolati. 👑 = subadmin: li nomina il super admin.";
         renderSettingsMembers();
         renderInvites();
     } else {
-        $("settings-admins-display").textContent = state.room.admins.map(memberName).join(", ");
-        $("settings-members-display").textContent = state.room.members.map(memberName).join(" → ");
+        const admins = (r.admins || []).map(memberName);
+        $("settings-admins-display").textContent = admins.length ? admins.join(", ") : "il super admin";
+        $("settings-members-display").textContent = r.members.map(memberName).join(" → ");
     }
     openModal("settings-modal");
 }
@@ -1143,17 +1650,27 @@ function openSettings() {
 function renderSettingsMembers() {
     const draft = state.settingsDraft;
     if (!draft) return;
+    const sup = isSuperAdmin();
+    if (draft.members.length === 0) {
+        $("settings-members").innerHTML = `<p class="rounded-xl border border-dashed border-zinc-700 p-3 text-center text-[11px] text-zinc-500">Nessun membro: crea un link d'invito qui sotto.</p>`;
+        return;
+    }
     $("settings-members").innerHTML = draft.members.map((m, i) => {
         const isAdm = draft.admins.includes(m);
         const isMe = m === uid();
+        // Il subadmin non toglie sé stesso né gli altri subadmin.
+        const canRemove = sup || (!isMe && !isAdm);
         return `
-        <div class="flex items-center gap-2 rounded-xl border border-zinc-800 bg-zinc-800/50 px-2.5 py-2">
+        <div class="flex items-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-800/50 px-2.5 py-2">
             <span class="w-5 text-center text-[11px] font-bold text-zinc-500">${i + 1}</span>
             <span class="min-w-0 flex-1 truncate text-sm font-semibold text-zinc-100">${escapeHtml(memberName(m))}${isMe ? " (tu)" : ""}</span>
+            ${sup ? `<button type="button" data-action="rename-user" data-uid="${escapeHtml(m)}" title="Cambia username" aria-label="Cambia username" class="rounded-lg px-1.5 py-1 text-zinc-400 hover:text-white">✎</button>` : ""}
             <button type="button" data-action="member-up" data-index="${i}" ${i === 0 ? "disabled" : ""} class="rounded-lg px-1.5 py-1 text-zinc-400 hover:text-white disabled:opacity-30" aria-label="Sposta su">▲</button>
             <button type="button" data-action="member-down" data-index="${i}" ${i === draft.members.length - 1 ? "disabled" : ""} class="rounded-lg px-1.5 py-1 text-zinc-400 hover:text-white disabled:opacity-30" aria-label="Sposta giù">▼</button>
-            <button type="button" data-action="member-admin" data-index="${i}" ${isMe ? "disabled" : ""} title="${isAdm ? "Togli admin" : "Rendi admin"}" class="rounded-lg px-1.5 py-1 ${isAdm ? "" : "opacity-30 grayscale"} disabled:cursor-not-allowed">👑</button>
-            <button type="button" data-action="member-remove" data-index="${i}" ${isMe ? "disabled" : ""} title="Togli dal cineclub" class="rounded-lg px-1.5 py-1 text-zinc-500 hover:text-rose-400 disabled:opacity-30">✕</button>
+            ${sup
+                ? `<button type="button" data-action="member-admin" data-index="${i}" title="${isAdm ? "Togli subadmin" : "Nomina subadmin"}" aria-label="${isAdm ? "Togli subadmin" : "Nomina subadmin"}" class="rounded-lg px-1.5 py-1 ${isAdm ? "" : "opacity-30 grayscale"}">👑</button>`
+                : `<span class="px-1.5 py-1 ${isAdm ? "" : "invisible"}" title="Subadmin">👑</span>`}
+            <button type="button" data-action="member-remove" data-index="${i}" ${canRemove ? "" : "disabled"} title="Togli dalla stanza" aria-label="Togli dalla stanza" class="rounded-lg px-1.5 py-1 text-zinc-500 hover:text-rose-400 disabled:opacity-30">✕</button>
         </div>`;
     }).join("");
 }
@@ -1161,14 +1678,15 @@ function renderSettingsMembers() {
 function editDraftMember(action, index) {
     const draft = state.settingsDraft;
     if (!draft) return;
+    const sup = isSuperAdmin();
     const m = draft.members[index];
     if (action === "member-up" && index > 0) {
         [draft.members[index - 1], draft.members[index]] = [draft.members[index], draft.members[index - 1]];
     } else if (action === "member-down" && index < draft.members.length - 1) {
         [draft.members[index + 1], draft.members[index]] = [draft.members[index], draft.members[index + 1]];
-    } else if (action === "member-admin" && m !== uid()) {
+    } else if (action === "member-admin" && sup) {
         draft.admins = draft.admins.includes(m) ? draft.admins.filter((a) => a !== m) : [...draft.admins, m];
-    } else if (action === "member-remove" && m !== uid()) {
+    } else if (action === "member-remove" && (sup || (m !== uid() && !draft.admins.includes(m)))) {
         draft.members.splice(index, 1);
         draft.admins = draft.admins.filter((a) => a !== m);
     }
@@ -1176,9 +1694,11 @@ function editDraftMember(action, index) {
 }
 
 async function saveSettings() {
-    if (!isAdmin() || !state.settingsDraft) return;
+    if (!canManage() || !state.settingsDraft) return;
     const clubName = $("settings-club-name").value.trim() || "Cineclub";
     const { members, admins } = state.settingsDraft;
+    const roomId = state.roomId;
+    const weeksCol = roomCol(roomId, "weeks");
 
     // Ricalcolo i turni solo delle settimane future ancora vuote, seguendo il nuovo ordine.
     const batch = writeBatch(db);
@@ -1194,12 +1714,13 @@ async function saveSettings() {
             previous = w.proposerUid;
         }
     });
-    batch.update(roomRef, { clubName, members, admins });
+    // Solo il super admin cambia i subadmin.
+    batch.update(roomDoc(roomId), isSuperAdmin() ? { clubName, members, admins } : { clubName, members });
 
     closeModal("settings-modal");
     try {
         await batch.commit();
-        showToast("Gruppo salvato");
+        showToast("Stanza salvata");
     } catch (err) {
         console.error(err);
         showToast("Salvataggio non riuscito.");
@@ -1207,12 +1728,12 @@ async function saveSettings() {
 }
 
 function inviteUrl(code) {
-    return `${appBaseUrl()}#invito=${code}`;
+    return `${appBaseUrl()}#invito=${state.roomId}.${code}`;
 }
 
 function renderInvites() {
     const list = $("invites-list");
-    if (!list || !isAdmin()) return;
+    if (!list || !canManage()) return;
     const now = Date.now();
     const active = state.invites
         .filter((i) => !i.revoked && i.expiresAt?.toMillis() > now)
@@ -1239,14 +1760,15 @@ function renderInvites() {
 }
 
 async function createInvite() {
-    if (!isAdmin()) return;
+    if (!canManage()) return;
     const code = randomCode();
     try {
-        await setDoc(doc(invitesCol, code), {
+        await setDoc(doc(roomCol(state.roomId, "invites"), code), {
             createdBy: uid(),
             createdAt: serverTimestamp(),
             expiresAt: Timestamp.fromMillis(Date.now() + INVITE_DAYS * 24 * 60 * 60 * 1000),
-            revoked: false
+            revoked: false,
+            roomName: room().clubName || ""
         });
         await shareInvite(code);
     } catch (err) {
@@ -1257,10 +1779,11 @@ async function createInvite() {
 
 async function shareInvite(code) {
     const url = inviteUrl(code);
-    const text = `Entra nel ${state.room.clubName || "Cineclub"}: registrati da questo link`;
+    const name = room().clubName || "Cineclub";
+    const text = `Entra nella stanza "${name}" del Cineclub: registrati da questo link`;
     if (navigator.share) {
         try {
-            await navigator.share({ title: state.room.clubName || "Cineclub", text, url });
+            await navigator.share({ title: name, text, url });
             return;
         } catch (err) {
             if (err?.name === "AbortError") return;
@@ -1271,12 +1794,162 @@ async function shareInvite(code) {
 
 async function revokeInvite(code) {
     try {
-        await updateDoc(doc(invitesCol, code), { revoked: true });
+        await updateDoc(doc(roomCol(state.roomId, "invites"), code), { revoked: true });
         showToast("Invito revocato");
     } catch (err) {
         console.error(err);
         showToast("Non sono riuscito a revocare l'invito.");
     }
+}
+
+// --- Cambio stanza ---------------------------------------------------------
+
+function renderRoomsModal() {
+    $("rooms-list").innerHTML = roomList().map((r) => {
+        const current = r.id === state.roomId;
+        const member = isMemberOf(r);
+        const role = isSuperAdmin() ? (member ? "Partecipi · super admin" : "Non partecipi · super admin")
+            : isSubadminOf(r) ? "Subadmin" : "Membro";
+        return `
+        <button type="button" data-action="select-room" data-room="${escapeHtml(r.id)}" class="flex w-full items-center justify-between gap-2 rounded-xl border px-3.5 py-3 text-left transition ${current ? "border-amber-500/60 bg-amber-500/10" : "border-zinc-800 bg-zinc-800/50 hover:border-zinc-700"}">
+            <span class="min-w-0">
+                <span class="block truncate text-sm font-bold text-white">${escapeHtml(r.clubName || "Stanza")}</span>
+                <span class="text-[11px] text-zinc-400">${escapeHtml(role)} · ${r.members.length} ${r.members.length === 1 ? "membro" : "membri"}</span>
+            </span>
+            ${current ? `<span class="shrink-0 text-xs font-bold text-amber-400">Aperta</span>` : `<span class="shrink-0 text-zinc-500">›</span>`}
+        </button>`;
+    }).join("");
+    $("rooms-superadmin-btn").hidden = !isSuperAdmin();
+}
+
+function openRooms() {
+    renderRoomsModal();
+    openModal("rooms-modal");
+}
+
+function switchRoom(roomId) {
+    closeModal("rooms-modal");
+    closeModal("superadmin-modal");
+    if (!state.rooms[roomId]) return;
+    selectRoom(roomId);
+    route();
+    switchTab("calendar");
+}
+
+// --- Pannello super admin ---------------------------------------------------
+
+function openSuperAdmin() {
+    if (!isSuperAdmin()) return;
+    showError("create-room-error", "");
+    renderSuperAdmin();
+    openModal("superadmin-modal");
+}
+
+function renderSuperAdmin() {
+    const rooms = roomList();
+    $("sa-rooms-count").textContent = `${rooms.length} ${rooms.length === 1 ? "stanza" : "stanze"}`;
+    $("sa-rooms").innerHTML = rooms.length === 0
+        ? `<p class="text-[11px] text-zinc-500">Ancora nessuna stanza.</p>`
+        : rooms.map((r) => {
+            const admins = r.admins || [];
+            const chips = r.members.map((m) => `
+                <span class="inline-flex items-center gap-1 rounded-lg border border-zinc-700/70 bg-zinc-800 px-2 py-0.5 text-[11px] text-zinc-200">${admins.includes(m) ? "👑 " : ""}${escapeHtml(memberName(m))}</span>`).join("");
+            return `
+            <div class="space-y-2.5 rounded-2xl border ${r.id === state.roomId ? "border-amber-500/50" : "border-zinc-800"} bg-zinc-950/50 p-3.5">
+                <div class="flex items-start justify-between gap-2">
+                    <div class="min-w-0">
+                        <h5 class="truncate text-sm font-bold text-white">${escapeHtml(r.clubName || "Stanza")}</h5>
+                        <p class="text-[11px] text-zinc-400">${r.members.length} ${r.members.length === 1 ? "membro" : "membri"}${isMemberOf(r) ? " · partecipi anche tu" : ""}</p>
+                    </div>
+                    <div class="flex shrink-0 gap-1.5">
+                        <button type="button" data-action="select-room" data-room="${escapeHtml(r.id)}" class="btn-secondary py-1.5">${r.id === state.roomId ? "Aperta" : "Apri"}</button>
+                        <button type="button" data-action="delete-room" data-room="${escapeHtml(r.id)}" title="Elimina stanza" aria-label="Elimina stanza" class="rounded-xl border border-zinc-700 bg-zinc-800 px-2.5 text-xs text-zinc-400 transition hover:bg-rose-950/80 hover:text-rose-400">🗑</button>
+                    </div>
+                </div>
+                <p class="text-[11px] text-zinc-400"><span class="font-semibold text-zinc-300">Subadmin:</span> ${admins.length ? admins.map((a) => escapeHtml(memberName(a))).join(", ") : "nessuno"}</p>
+                <div class="flex flex-wrap gap-1.5">${chips || `<span class="text-[11px] text-zinc-500">Nessun membro</span>`}</div>
+            </div>`;
+        }).join("");
+
+    const roomsOf = (u) => rooms.filter((r) => r.members.includes(u)).map((r) => r.clubName || "Stanza");
+    const users = [...state.allUsers].sort((a, b) => (a.name || "").localeCompare(b.name || ""));
+    $("sa-users-count").textContent = `${users.length} ${users.length === 1 ? "utente" : "utenti"}`;
+    $("sa-users").innerHTML = users.length === 0
+        ? `<p class="text-[11px] text-zinc-500">Nessun utente con username.</p>`
+        : users.map((u) => {
+            const where = roomsOf(u.uid);
+            return `
+            <div class="flex items-center justify-between gap-2 rounded-xl border border-zinc-800 bg-zinc-800/40 px-3 py-2">
+                <div class="min-w-0">
+                    <div class="truncate text-sm font-semibold text-zinc-100">${escapeHtml(u.name)}${u.uid === uid() ? " (tu)" : ""}</div>
+                    <div class="truncate text-[11px] text-zinc-500">${where.length ? escapeHtml(where.join(", ")) : "In nessuna stanza"}</div>
+                </div>
+                <button type="button" data-action="rename-user" data-uid="${escapeHtml(u.uid)}" class="btn-secondary shrink-0 py-1.5">✎ Username</button>
+            </div>`;
+        }).join("");
+}
+
+async function createRoom() {
+    if (!isSuperAdmin()) return;
+    const form = $("form-create-room");
+    const clubName = $("create-room-name").value.trim();
+    const join = $("create-room-join").checked;
+    if (!clubName) {
+        showError("create-room-error", "Scrivi il nome della stanza.");
+        return;
+    }
+    showError("create-room-error", "");
+    setBusy(form, true, "Creo...");
+    try {
+        const ref = doc(roomsCol);
+        await setDoc(ref, {
+            clubName,
+            members: join ? [uid()] : [],
+            admins: [],
+            createdAt: serverTimestamp(),
+            createdBy: uid()
+        });
+        $("create-room-name").value = "";
+        state.preferRoomId = ref.id;
+        closeModal("superadmin-modal");
+        showToast(`Stanza "${clubName}" creata. Ora invita gli altri dall'ingranaggio.`);
+        route();
+    } catch (err) {
+        console.error(err);
+        showError("create-room-error", "Creazione non riuscita. Controlla che le regole Firestore siano pubblicate.");
+    } finally {
+        setBusy(form, false);
+    }
+}
+
+function requestDeleteRoom(roomId) {
+    if (!isSuperAdmin()) return;
+    const r = state.rooms[roomId];
+    if (!r) return;
+    confirmAction(
+        "Elimina stanza",
+        `Vuoi eliminare "${r.clubName || "Stanza"}"? Spariscono calendario, voti e inviti di questa stanza, per tutti i ${r.members.length} membri. Gli account restano.`,
+        "Elimina",
+        async () => {
+            try {
+                const refs = [];
+                for (const sub of ["weeks", "ratings", "invites", "profiles"]) {
+                    const snap = await getDocs(roomCol(roomId, sub));
+                    snap.forEach((d) => refs.push(d.ref));
+                }
+                for (let i = 0; i < refs.length; i += 400) {
+                    const batch = writeBatch(db);
+                    refs.slice(i, i + 400).forEach((ref) => batch.delete(ref));
+                    await batch.commit();
+                }
+                await deleteDoc(roomDoc(roomId));
+                showToast("Stanza eliminata");
+            } catch (err) {
+                console.error(err);
+                showToast("Eliminazione non riuscita.");
+            }
+        }
+    );
 }
 
 // --- Installazione PWA -----------------------------------------------------
@@ -1296,7 +1969,7 @@ async function nativeInstall() {
     deferredInstallPrompt = null;
 }
 
-if ("serviceWorker" in navigator) {
+if ("serviceWorker" in navigator && !EMULATORS) {
     window.addEventListener("load", () => {
         navigator.serviceWorker.register("./sw.js").catch((err) => console.warn("Service worker non registrato:", err));
     });
@@ -1314,11 +1987,24 @@ const actions = {
     },
     "reset-password": () => sendReset($("login-email").value.trim()),
     "send-password-reset": () => sendReset(state.user?.email),
+    "send-verification": () => sendVerification(),
+    "toggle-email-form": () => {
+        $("form-email").hidden = !$("form-email").hidden;
+        if (!$("form-email").hidden) $("email-new").focus();
+    },
     "logout": () => logout(),
     "switch-tab": (el) => switchTab(el.dataset.tab),
     "close-modal": (el) => closeModal(el.closest(".modal").id),
     "open-profile": () => openProfile(),
     "open-settings": () => openSettings(),
+    "open-rooms": () => openRooms(),
+    "select-room": (el) => switchRoom(el.dataset.room),
+    "open-superadmin": () => {
+        closeModal("rooms-modal");
+        openSuperAdmin();
+    },
+    "delete-room": (el) => requestDeleteRoom(el.dataset.room),
+    "rename-user": (el) => openRename(el.dataset.uid),
     "open-install": () => {
         $("share-url-input").value = appBaseUrl();
         openModal("install-modal");
@@ -1331,6 +2017,16 @@ const actions = {
     "edit-week": (el) => openEditWeek(el.dataset.week),
     "delete-week": (el) => requestDeleteWeek(el.dataset.week),
     "delete-week-from-modal": () => requestDeleteWeek($("edit-week-id").value),
+    "clear-event-date": () => {
+        $("edit-week-date").value = "";
+        $("edit-week-time").value = "";
+    },
+    "add-calendar": (el) => openCalendarChooser(el.dataset.week),
+    "download-ics": (el) => {
+        const week = state.weeks.find((w) => w.id === el.dataset.week);
+        if (week) downloadIcs(week);
+        closeModal("calendar-modal");
+    },
     "append-weeks": (el) => appendWeeks(parseInt(el.dataset.count || $("generate-weeks-count").value, 10) || 1),
     "jump-to-vote": (el) => {
         state.selectedVoteWeekId = el.dataset.week;
@@ -1372,6 +2068,18 @@ $("vote-week-select").addEventListener("change", (e) => {
     renderVotingCard();
 });
 
+// Scelta la data, se l'ora è vuota propongo le 21:00.
+$("edit-week-date").addEventListener("change", (e) => {
+    if (e.target.value && !$("edit-week-time").value) $("edit-week-time").value = "21:00";
+});
+
+const usernameWatchers = {
+    register: watchUsernameInput("register-name", "register-name-hint", () => null),
+    gate: watchUsernameInput("username-input", "username-hint"),
+    profile: watchUsernameInput("profile-name", "profile-name-hint"),
+    rename: watchUsernameInput("rename-input", "rename-hint", () => renameTarget)
+};
+
 $("form-login").addEventListener("submit", async (e) => {
     e.preventDefault();
     const form = e.currentTarget;
@@ -1396,11 +2104,16 @@ $("form-login").addEventListener("submit", async (e) => {
 $("form-register").addEventListener("submit", async (e) => {
     e.preventDefault();
     const form = e.currentTarget;
-    const name = $("register-name").value.trim();
+    const name = normalizeName($("register-name").value);
     const email = $("register-email").value.trim();
     const password = $("register-password").value;
     if (!name || !email || !password) {
-        showError("register-error", "Compila nome, email e password.");
+        showError("register-error", "Compila username, email e password.");
+        return;
+    }
+    const problem = usernameProblem(name);
+    if (problem) {
+        showError("register-error", problem);
         return;
     }
     if (password.length < 6) {
@@ -1408,9 +2121,14 @@ $("form-register").addEventListener("submit", async (e) => {
         return;
     }
     showError("register-error", "");
-    setPendingName(name);
     setBusy(form, true, "Creo l'account...");
     try {
+        const taken = await getDoc(doc(usernamesCol, nameKey(name)));
+        if (taken.exists()) {
+            showError("register-error", "Questo username è già in uso: scegline un altro.");
+            return;
+        }
+        setPendingName(name);
         await createUserWithEmailAndPassword(auth, email, password);
         $("register-password").value = "";
     } catch (err) {
@@ -1421,30 +2139,20 @@ $("form-register").addEventListener("submit", async (e) => {
     }
 });
 
-$("form-join").addEventListener("submit", (e) => {
+$("form-username").addEventListener("submit", async (e) => {
     e.preventDefault();
-    const name = $("join-name").value.trim();
-    const code = pendingInvite();
-    if (!name) {
-        showError("gate-error", "Scrivi il tuo nome.");
-        return;
+    const form = e.currentTarget;
+    setBusy(form, true, "Salvo...");
+    showError("gate-error", "");
+    try {
+        await claimUsername($("username-input").value);
+        state.gateMessage = "";
+        setPendingName("");
+    } catch (err) {
+        showError("gate-error", claimErrorMessage(err));
+    } finally {
+        setBusy(form, false);
     }
-    if (!code) {
-        renderGate("not-member");
-        return;
-    }
-    joinWithInvite(code, name);
-});
-
-$("form-setup").addEventListener("submit", (e) => {
-    e.preventDefault();
-    const clubName = $("setup-club-name").value.trim();
-    const name = $("setup-name").value.trim();
-    if (!clubName || !name) {
-        showError("gate-error", "Scrivi il nome del cineclub e il tuo.");
-        return;
-    }
-    createClub(clubName, name);
 });
 
 $("form-week").addEventListener("submit", (e) => {
@@ -1457,9 +2165,24 @@ $("form-profile").addEventListener("submit", (e) => {
     saveProfile();
 });
 
+$("form-email").addEventListener("submit", (e) => {
+    e.preventDefault();
+    changeEmail();
+});
+
+$("form-rename").addEventListener("submit", (e) => {
+    e.preventDefault();
+    saveRename();
+});
+
 $("form-settings").addEventListener("submit", (e) => {
     e.preventDefault();
     saveSettings();
+});
+
+$("form-create-room").addEventListener("submit", (e) => {
+    e.preventDefault();
+    createRoom();
 });
 
 // Avvio
