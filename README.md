@@ -23,6 +23,10 @@ statico e gira su GitHub Pages: https://fabiosposato.github.io/Cineclub-Basito/
 - **Aggiungi al calendario.** Quando la serata ha un giorno, il pulsante **Calendario** sulla settimana la aggiunge a Google Calendar oppure
   scarica un file `.ics` che si apre con il calendario di iPhone, Outlook e gli altri. Con l'ora l'evento dura
   due ore e mezza; senza ora è un evento di tutto il giorno.
+- **Consigliami.** La quarta scheda propone 3 film per la stanza aperta, nel blocco **Per te**: si sblocca
+  quando hai proposto almeno 2 film scelti dalla ricerca, segnati *Visto ✓*, di settimane già passate. I consigli
+  vengono dalle raccomandazioni di TMDB per i tuoi ultimi 5 film e non mostrano mai un film già presente in una
+  settimana della stanza (di chiunque e in qualsiasi stato). Un tocco apre la scheda film.
 - **Voti.** Quando il film è segnato *Visto ✓* ognuno dà il suo voto da 1 a 10 (anche mezzi punti) con un commento
   facoltativo. Il voto si può cambiare o rimuovere. Un voto per persona per film.
 - **Classifica.** Media voti per film, podio, miglior curatore (media dei film proposti) e qualche statistica
@@ -115,6 +119,8 @@ settimane future ancora vuote (senza film né voti); le settimane passate o già
 index.html            pagina unica: schermate, viste e modali
 js/app.js             tutta la logica (accesso, stanze, username, calendario, voti, classifica, pannelli)
 js/tmdb.js            ricerca dei film, copertine e scheda film (parla con il servizio Cloudflare)
+js/consigliami.js     scheda Consigliami, blocco "Per te"
+js/consigli-logica.js logica pura dei consigli: titoli normalizzati, film che sbloccano, esclusioni
 js/firebase-config.js config Firebase, email del super admin, stanza originale, emulatori, WORKER_URL
 css/input.css         sorgente Tailwind (tema e componenti)
 css/app.css           CSS compilato, quello che carica la pagina (non modificarlo a mano)
@@ -128,6 +134,7 @@ worker/index.js       servizio Cloudflare: fa da tramite verso TMDB e custodisce
 worker/test/          test del servizio (node --test)
 worker/GUIDA-CLOUDFLARE.md  come pubblicare il servizio, passo per passo
 test/regole.test.mjs  test delle regole Firestore sui dati TMDB (con l'emulatore)
+test/consigli.test.mjs test della logica dei consigli (node --test)
 ```
 
 ### Dati su Firestore
@@ -196,14 +203,16 @@ Configurazione del Worker (nomi esatti, pannello Cloudflare):
 | Text | `FIREBASE_PROJECT_ID` | `cineclub-basito` |
 | Text | `ALLOWED_ORIGINS` | `https://fabiosposato.github.io,http://localhost:8000` |
 
-Endpoint: `GET /` (prova, senza accesso), `GET /search?q=` (massimo 8 film), `GET /movie/:id` (dettagli). Gli
-errori sono JSON `{ "error": codice }`. La guida passo per passo è in
+Endpoint: `GET /` (prova, senza accesso), `GET /search?q=` (massimo 8 film), `GET /movie/:id` (dettagli),
+`GET /recommendations?ids=1,2,3` (massimo 5 id: i consigliati di TMDB per quei film, uniti e ordinati per quanti
+film li consigliano, poi per voto; massimo 20). Gli errori sono JSON `{ "error": codice }`. La guida passo per passo è in
 [`worker/GUIDA-CLOUDFLARE.md`](worker/GUIDA-CLOUDFLARE.md). Quando `worker/index.js` cambia, va incollato di nuovo
 nell'editor di Cloudflare.
 
 Dati in italiano (`language=it-IT`), senza contenuti per adulti. L'attribuzione richiesta da TMDB è in fondo alle
-impostazioni della stanza (ingranaggio). I dettagli dei film restano sul telefono per 24 ore, le copertine nella
-cache del service worker (al massimo 150).
+impostazioni della stanza (ingranaggio). I dettagli dei film e i consigli restano sul telefono per 24 ore (i consigli
+per stanza e per utente), le copertine nella cache del service worker (al massimo 150). I consigli non si salvano su
+Firestore.
 
 ---
 
@@ -229,6 +238,7 @@ l'emulatore stampa nel terminale) ed esci e rientra.
 
 ### Test
 - Servizio Cloudflare: `node --test "worker/test/*.test.mjs"` (Node 20 o più recente, nessuna dipendenza).
+- Logica dei consigli: `node --test test/consigli.test.mjs`.
 - Regole Firestore sui dati TMDB: `firebase emulators:exec --only firestore "node --test test/regole.test.mjs"`.
 
 Con gli emulatori (`?emulatori`) i token di Firebase non sono firmati e il Worker vero li rifiuta: in locale la
@@ -247,7 +257,7 @@ tailwindcss -i css/input.css -o css/app.css --minify
 
 ### Pubblicare una nuova versione
 1. Se hai cambiato classi, rigenera `css/app.css`.
-2. In `sw.js` aumenta `VERSION` (per esempio da `cineclub-v4` a `cineclub-v5`): così telefoni e browser scaricano i
+2. In `sw.js` aumenta `VERSION` (per esempio da `cineclub-v5` a `cineclub-v6`): così telefoni e browser scaricano i
    file nuovi invece di tenere quelli in cache.
 3. Se hai cambiato `firestore.rules`, ripubblicale (vedi sopra). Se app e regole cambiano insieme, pubblica le regole
    nello stesso momento in cui pubblichi l'app.

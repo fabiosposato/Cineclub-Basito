@@ -36,6 +36,7 @@ import {
     Timestamp
 } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 import { firebaseConfig, SUPER_ADMIN_EMAIL, LEGACY_ROOM_ID, EMULATORS } from "./firebase-config.js";
+import { initConsigliami, renderConsigliami, consigliamiActions } from "./consigliami.js";
 import { initTmdb, tmdbActions, setMovieField, readMovieField, movieFieldReady, weekMovieHtml, thumbHtml } from "./tmdb.js";
 
 // ---------------------------------------------------------------------------
@@ -924,6 +925,7 @@ function renderApp() {
     renderCalendar();
     renderVoting();
     renderLeaderboard();
+    if (state.activeTab === "consigliami") renderConsigliami();
     if (!$("superadmin-modal").hidden) renderSuperAdmin();
     if (!$("rooms-modal").hidden) renderRoomsModal();
 }
@@ -1248,12 +1250,13 @@ function renderLeaderboard() {
 
 function switchTab(tab) {
     state.activeTab = tab;
-    ["calendar", "voting", "leaderboard"].forEach((t) => {
+    ["calendar", "voting", "leaderboard", "consigliami"].forEach((t) => {
         $(`view-${t}`).hidden = t !== tab;
         const btn = $(`nav-${t}`);
         if (t === tab) btn.setAttribute("aria-current", "page");
         else btn.removeAttribute("aria-current");
     });
+    if (tab === "consigliami" && room()) renderConsigliami();
     window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
@@ -2051,7 +2054,8 @@ const actions = {
     "share-invite": (el) => shareInvite(el.dataset.code),
     "revoke-invite": (el) => revokeInvite(el.dataset.code),
     "clear-future-weeks": () => clearFutureWeeks(),
-    ...tmdbActions
+    ...tmdbActions,
+    ...consigliamiActions
 };
 
 document.addEventListener("click", (e) => {
@@ -2199,6 +2203,11 @@ initTmdb({
     getWeek: (weekId) => state.weeks.find((w) => w.id === weekId) || null,
     openModal,
     closeModal
+});
+initConsigliami({
+    getState: () => (room() && state.user
+        ? { roomId: state.roomId, uid: uid(), weeks: state.weeks, currentMonday: currentMonday() }
+        : null)
 });
 captureInviteFromUrl();
 switchTab("calendar");

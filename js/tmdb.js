@@ -100,7 +100,7 @@ export function thumbHtml(week) {
 
 const chip = (text) => `<span class="rounded-md border border-zinc-700 bg-zinc-800/80 px-1.5 py-0.5 text-[10px] font-medium text-zinc-300">${escapeHtml(text)}</span>`;
 
-function metaChips(year, genres) {
+export function metaChips(year, genres) {
     const items = [year ? chip(year) : "", ...genres.map(chip)].join("");
     return items ? `<div class="flex flex-wrap gap-1">${items}</div>` : "";
 }
@@ -139,7 +139,7 @@ const ERROR_MESSAGES = {
 
 export const errorMessage = (code) => ERROR_MESSAGES[code] || "Qualcosa è andato storto. Riprova.";
 
-async function api(path, { signal } = {}, retried = false) {
+export async function api(path, { signal } = {}, retried = false) {
     if (!WORKER_URL) throw new ApiError("disabled");
     if (!navigator.onLine) throw new ApiError("offline");
     const token = await ctx.getToken(retried);

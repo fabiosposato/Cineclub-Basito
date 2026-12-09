@@ -367,3 +367,81 @@ test("le risposte non si mettono in cache nel browser", async () => {
     const { res } = await call("/search?q=dune", { token: await signToken() });
     assert.equal(res.headers.get("Cache-Control"), "no-store");
 });
+
+// --- /recommendations ------------------------------------------------------------
+
+function rec(id, extra = {}) {
+    return {
+        id, title: `Consigliato ${id}`, original_title: `Rec ${id}`, release_date: "2015-01-01",
+        poster_path: `/rec${id}poster.jpg`, genre_ids: [18, 53], vote_average: 7, vote_count: 500, adult: false, ...extra
+    };
+}
+
+function setupRecs() {
+    tmdbRoutes["/3/genre/movie/list"] = { genres: [{ id: 18, name: "Dramma" }, { id: 53, name: "Thriller" }] };
+    tmdbRoutes["/3/movie/1/recommendations"] = { results: [rec(10), rec(11, { vote_average: 8 }), rec(2), rec(12, { poster_path: null }), rec(13, { adult: true })] };
+    tmdbRoutes["/3/movie/2/recommendations"] = { results: [rec(10), rec(14, { vote_average: 9 }), rec(1)] };
+    tmdbRoutes["/3/movie/3/recommendations"] = { results: [rec(10), rec(11, { vote_average: 8 })] };
+}
+
+test("/recommendations: unisce, ordina per film in comune poi voto, toglie sorgenti, adulti e senza copertina", async () => {
+    setupRecs();
+    const { status, body } = await call("/recommendations?ids=1,2,3", { token: await signToken() });
+    assert.equal(status, 200);
+    const ids = body.items.map((i) => i.tmdbId);
+    assert.deepEqual(ids, [10, 11, 14]);
+    assert.deepEqual(body.items[0].because, [1, 2, 3]);
+    assert.deepEqual(body.items[1].because, [1, 3]);
+    assert.deepEqual(body.items[0].genres, ["Dramma", "Thriller"]);
+    assert.deepEqual(Object.keys(body.items[0]).sort(),
+        ["because", "genres", "originalTitle", "posterPath", "title", "tmdbId", "voteAverage", "voteCount", "year"]);
+    const recCall = tmdbCalls().find((c) => c.url.includes("/movie/1/recommendations"));
+    assert.equal(new URL(recCall.url).searchParams.get("language"), "it-IT");
+});
+
+test("/recommendations: massimo 20 candidati", async () => {
+    tmdbRoutes["/3/genre/movie/list"] = { genres: [] };
+    tmdbRoutes["/3/movie/1/recommendations"] = { results: Array.from({ length: 20 }, (_, i) => rec(100 + i)) };
+    tmdbRoutes["/3/movie/2/recommendations"] = { results: Array.from({ length: 20 }, (_, i) => rec(200 + i)) };
+    const { body } = await call("/recommendations?ids=1,2", { token: await signToken() });
+    assert.equal(body.items.length, 20);
+});
+
+test("/recommendations: ids non validi o più di 5: 400", async () => {
+    const token = await signToken();
+    for (const q of ["", "ids=", "ids=abc", "ids=1,2,3,4,5,6", "ids=0", "ids=1;2"]) {
+        assert.equal((await call(`/recommendations?${q}`, { token })).status, 400, q);
+    }
+    assert.equal(tmdbCalls().length, 0);
+});
+
+test("/recommendations: un film in errore non blocca gli altri; tutti in errore: 502", async () => {
+    setupRecs();
+    tmdbRoutes["/3/movie/2/recommendations"] = () => jsonResponse({}, 500);
+    const partial = await call("/recommendations?ids=1,2", { token: await signToken() });
+    assert.equal(partial.status, 200);
+    assert.deepEqual(partial.body.items.map((i) => i.tmdbId), [11, 10]);
+
+    cacheStore.clear();
+    tmdbRoutes["/3/movie/1/recommendations"] = () => jsonResponse({}, 500);
+    const failed = await call("/recommendations?ids=1,2", { token: await signToken() });
+    assert.equal(failed.status, 502);
+    assert.equal(failed.body.error, "upstream");
+});
+
+test("/recommendations: senza elenco dei generi funziona lo stesso; seconda volta dalla cache", async () => {
+    setupRecs();
+    tmdbRoutes["/3/genre/movie/list"] = () => jsonResponse({}, 500);
+    const token = await signToken();
+    const first = await call("/recommendations?ids=1", { token });
+    assert.equal(first.status, 200);
+    assert.deepEqual(first.body.items[0].genres, []);
+    tmdbRoutes["/3/genre/movie/list"] = { genres: [{ id: 18, name: "Dramma" }] };
+    calls = [];
+    await call("/recommendations?ids=1", { token });
+    assert.ok(!tmdbCalls().some((c) => c.url.includes("/recommendations")), "raccomandazioni dalla cache");
+});
+
+test("/recommendations senza token: 401", async () => {
+    assert.equal((await call("/recommendations?ids=1")).status, 401);
+});
