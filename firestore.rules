@@ -5,6 +5,7 @@ rules_version = '2';
 //
 // Struttura dati:
 //   users/{uid}                         name (username), nameKey (username minuscolo)
+//   users/{uid}/savedSuggestions/{tmdbId}  consigli con descrizione salvati dall'utente (solo suoi)
 //   usernames/{nameKey}                 uid: tiene gli username unici
 //   rooms/{roomId}                      clubName, members [uid in ordine di rotazione], admins [uid dei subadmin]
 //   rooms/{roomId}/profiles/{uid}       inviteCode, joinedAt (prova d'ingresso con l'invito; "name" solo nei vecchi profili)
@@ -67,6 +68,29 @@ service cloud.firestore {
         && getAfter(usernamePath(request.resource.data.nameKey)).data.uid == userId;
 
       allow delete: if false;
+    }
+
+    // Consigli con descrizione salvati: li legge, scrive e toglie solo il proprietario.
+    // L'id del documento è l'id TMDB del film.
+    match /users/{userId}/savedSuggestions/{movieId} {
+      function validSavedGenreAt(g, i) {
+        return g.size() <= i || (g[i] is string && g[i].size() >= 1 && g[i].size() <= 30);
+      }
+      function validSaved(d) {
+        return d.keys().hasOnly(['tmdbId', 'title', 'year', 'posterPath', 'genres', 'why', 'query', 'savedAt'])
+          && d.tmdbId is int && d.tmdbId > 0 && movieId == string(d.tmdbId)
+          && d.title is string && d.title.size() >= 1 && d.title.size() <= 200
+          && (d.get('year', null) == null || (d.get('year', null) is int && d.get('year', null) >= 1888 && d.get('year', null) <= 2100))
+          && d.posterPath is string && (d.posterPath == '' || d.posterPath.matches('^/[A-Za-z0-9_-]{5,60}[.](jpg|png)$'))
+          && d.genres is list && d.genres.size() <= 5
+          && validSavedGenreAt(d.genres, 0) && validSavedGenreAt(d.genres, 1) && validSavedGenreAt(d.genres, 2)
+          && validSavedGenreAt(d.genres, 3) && validSavedGenreAt(d.genres, 4)
+          && d.get('why', '') is string && d.get('why', '').size() <= 200
+          && d.get('query', '') is string && d.get('query', '').size() <= 400
+          && d.savedAt is timestamp;
+      }
+      allow read, delete: if signedIn() && request.auth.uid == userId;
+      allow create, update: if signedIn() && request.auth.uid == userId && validSaved(request.resource.data);
     }
 
     match /usernames/{key} {

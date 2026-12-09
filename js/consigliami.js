@@ -7,17 +7,19 @@
 // dispositivo per stanza e utente e a ogni disegno toglie i film già presenti nella stanza.
 //
 // Blocco "Cerca con una descrizione": il testo va al Worker (POST /suggest), che lo passa all'IA e poi
-// a TMDB. Al massimo 3 richieste al giorno per utente (le conta il Worker). I risultati restano a
-// schermo finché non si cambia scheda e non si salvano da nessuna parte.
+// a TMDB. Al massimo 3 richieste al giorno per utente (le conta il Worker). I film trovati si salvano
+// sull'account (users/{uid}/savedSuggestions, tramite app.js) e restano finché l'utente non li toglie.
 import { api, errorMessage, escapeHtml, posterHtml, metaChips, cleanGenres, openMovieSheet, searchEnabled } from "./tmdb.js";
-import { MIN_UNLOCK, SHOWN, unlockingWeeks, sourceIds, pickRecommendations, becauseText, exclusionsFor } from "./consigli-logica.js";
+import { MIN_UNLOCK, SHOWN, unlockingWeeks, sourceIds, pickRecommendations, becauseText, exclusionsFor, isExcluded } from "./consigli-logica.js";
 
 // Il numero cambia quando cambia il modo di scegliere i consigli: le copie vecchie si ignorano.
 const CACHE_PREFIX = "cineclub_consigli2_";
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 
 let ctx = {
-    getState: () => null        // () => { roomId, uid, weeks, currentMonday } della stanza aperta
+    getState: () => null,                 // () => { roomId, uid, weeks, currentMonday, saved } della stanza aperta
+    saveSuggestions: async () => {},      // (items, query) salva sull'account
+    removeSuggestion: async () => {}      // (tmdbId) toglie dall'account
 };
 
 const runtime = {
@@ -170,12 +172,25 @@ export function renderConsigliami() {
 
 export const consigliamiActions = {
     "open-rec": (el) => {
-        const c = runtime.shown.get(Number(el.dataset.id)) || suggestState.shown.get(Number(el.dataset.id));
+        const c = runtime.shown.get(Number(el.dataset.id));
         if (c) openMovieSheet({ tmdbId: c.tmdbId, title: c.title, posterPath: c.posterPath, releaseYear: c.year, genres: c.genres });
     },
     "recs-retry": () => {
         runtime.errorFor = null;
         renderConsigliami();
+    },
+    "open-saved": (el) => {
+        const c = (ctx.getState()?.saved || []).find((s) => s.tmdbId === Number(el.dataset.id));
+        if (c) openMovieSheet({ tmdbId: c.tmdbId, title: c.title, posterPath: c.posterPath, releaseYear: c.year, genres: c.genres });
+    },
+    "saved-remove": async (el) => {
+        el.disabled = true;
+        try {
+            await ctx.removeSuggestion(Number(el.dataset.id));
+        } catch {
+            el.disabled = false;
+            $("suggest-results").innerHTML = messageHtml("Non sono riuscito a toglierlo. Riprova.");
+        }
     }
 };
 
@@ -188,7 +203,7 @@ const SUGGEST_MAX = 400;
 const DAILY_LIMIT = 3;
 const REST_PREFIX = "cineclub_ai_rest_";
 
-const suggestState = { busy: false, shown: new Map() };
+const suggestState = { busy: false };
 
 // Quanti consigli restano oggi (giorno UTC, come il Worker), ricordato sul dispositivo dopo
 // la prima risposta. Prima di allora non lo sappiamo: si mostra il limite.
@@ -231,22 +246,6 @@ function renderQuota() {
     }
 }
 
-function suggestCardsHtml(items) {
-    suggestState.shown = new Map(items.map((c) => [c.tmdbId, c]));
-    if (!items.length) {
-        return messageHtml("Non ho trovato film nuovi con questa descrizione. Prova a dirla in un altro modo.");
-    }
-    return `<div class="space-y-2.5">${items.map((c) => `
-        <button type="button" data-action="open-rec" data-id="${escapeHtml(c.tmdbId)}" class="card flex w-full items-start gap-3 p-3 text-left transition hover:border-zinc-700 focus-visible:outline-2 focus-visible:outline-amber-500">
-            ${posterHtml(c.posterPath, c.title, "w185", "h-24 w-16 rounded-lg")}
-            <span class="min-w-0 flex-1 space-y-1.5">
-                <span class="block text-sm font-extrabold leading-snug text-white">${escapeHtml(c.title)}</span>
-                ${metaChips(Number.isInteger(c.year) ? c.year : null, cleanGenres(c.genres))}
-                ${c.why ? `<span class="block text-[11px] font-medium text-amber-400">${escapeHtml(c.why)}</span>` : ""}
-            </span>
-        </button>`).join("")}</div>`;
-}
-
 const SUGGEST_ERRORS = {
     rate_limited: "Hai usato i 3 consigli di oggi, riprova domani.",
     ai_quota: "I consigli con descrizione sono esauriti per oggi. Riprova domani.",
@@ -272,11 +271,13 @@ async function submitSuggest() {
         return;
     }
 
-    // Esclusioni: tutti i film della stanza, per id e per titolo normalizzato.
+    // Esclusioni: tutti i film della stanza (per id e per titolo normalizzato) e quelli già salvati,
+    // così una richiesta non si spreca su film che hai già.
     const exclusions = exclusionsFor(st.weeks);
+    const savedIds = (st.saved || []).map((s) => s.tmdbId).filter(Number.isInteger);
     const payload = {
         text: text.slice(0, SUGGEST_MAX),
-        excludeIds: [...exclusions.ids].slice(0, 300),
+        excludeIds: [...new Set([...exclusions.ids, ...savedIds])].slice(0, 300),
         excludeTitles: [...exclusions.titles].filter((t) => t.length <= 200).slice(0, 300)
     };
 
@@ -287,7 +288,19 @@ async function submitSuggest() {
     try {
         const body = await api("/suggest", { body: payload });
         if (Number.isInteger(body.remainingToday)) writeRest(body.remainingToday);
-        results.innerHTML = suggestCardsHtml(Array.isArray(body.items) ? body.items : []);
+        const items = Array.isArray(body.items) ? body.items : [];
+        if (!items.length) {
+            results.innerHTML = messageHtml("Non ho trovato film nuovi con questa descrizione. Prova a dirla in un altro modo.");
+        } else {
+            try {
+                await ctx.saveSuggestions(items, payload.text);
+                results.innerHTML = `<p class="text-center text-[11px] text-emerald-400">${items.length === 1 ? "Ho aggiunto 1 film" : `Ho aggiunto ${items.length} film`} ai tuoi consigli salvati.</p>`;
+                textarea.value = "";
+                $("suggest-count").textContent = `0/${SUGGEST_MAX}`;
+            } catch {
+                results.innerHTML = messageHtml("Ho trovato i film ma non sono riuscito a salvarli. Controlla la connessione e riprova.");
+            }
+        }
     } catch (err) {
         if (err.code === "rate_limited") writeRest(0);
         if (Number.isInteger(err.body?.remainingToday)) writeRest(err.body.remainingToday);
@@ -319,10 +332,48 @@ export function renderSuggestBox() {
     renderQuota();
 }
 
-// Quando si lascia la scheda, i risultati spariscono (non si salvano).
+// Quando si lascia la scheda, spariscono i messaggi (i consigli salvati restano).
 export function clearSuggestResults() {
     if (suggestState.busy) return;
     const results = $("suggest-results");
     if (results) results.innerHTML = "";
-    suggestState.shown = new Map();
+}
+
+const savedTime = (s) => (typeof s.savedAt?.toMillis === "function" ? s.savedAt.toMillis() : Number.MAX_SAFE_INTEGER);
+
+// I consigli salvati, dal più recente. Quelli già in calendario nella stanza aperta hanno un'etichetta.
+export function renderSavedSuggestions() {
+    const el = $("suggest-saved");
+    const st = ctx.getState();
+    if (!el || !st) return;
+    const saved = (st.saved || []).filter((s) => Number.isInteger(s.tmdbId)).sort((a, b) => savedTime(b) - savedTime(a));
+    if (!saved.length) {
+        el.innerHTML = "";
+        return;
+    }
+    const exclusions = exclusionsFor(st.weeks);
+    el.innerHTML = `
+        <div class="space-y-2.5">
+            <div class="flex items-baseline justify-between gap-2">
+                <h4 class="text-xs font-bold uppercase tracking-wider text-zinc-300">I tuoi consigli salvati (${saved.length})</h4>
+                <span class="text-[11px] text-zinc-500">Restano finché non li togli</span>
+            </div>
+            ${saved.map((c) => {
+                const inCalendar = isExcluded({ tmdbId: c.tmdbId, title: c.title, originalTitle: "" }, exclusions);
+                return `
+            <div class="card flex items-start gap-1 p-3 ${inCalendar ? "opacity-75" : ""}">
+                <button type="button" data-action="open-saved" data-id="${escapeHtml(c.tmdbId)}" class="flex min-w-0 flex-1 items-start gap-3 rounded-lg text-left focus-visible:outline-2 focus-visible:outline-amber-500">
+                    ${posterHtml(c.posterPath, c.title, "w185", "h-24 w-16 rounded-lg")}
+                    <span class="min-w-0 flex-1 space-y-1.5">
+                        <span class="block text-sm font-extrabold leading-snug text-white">${escapeHtml(c.title)}</span>
+                        ${inCalendar ? `<span class="inline-block rounded-md border border-sky-500/30 bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300">Già in calendario</span>` : ""}
+                        ${metaChips(Number.isInteger(c.year) ? c.year : null, cleanGenres(c.genres))}
+                        ${c.why ? `<span class="block text-[11px] font-medium text-amber-400">${escapeHtml(c.why)}</span>` : ""}
+                        ${c.query ? `<span class="block truncate text-[11px] italic text-zinc-500">Da: «${escapeHtml(c.query)}»</span>` : ""}
+                    </span>
+                </button>
+                <button type="button" data-action="saved-remove" data-id="${escapeHtml(c.tmdbId)}" class="modal-close shrink-0 text-xs" aria-label="Togli ${escapeHtml(c.title)} dai consigli salvati" title="Togli">✕</button>
+            </div>`;
+            }).join("")}
+        </div>`;
 }

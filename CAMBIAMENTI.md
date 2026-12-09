@@ -13,8 +13,10 @@ L'ultimo giro di lavoro è sul branch `consigliami-ia`; più sotto ci sono i gir
   apre la scheda film.
 - **3 richieste al giorno per persona**, valide in tutte le stanze. La riga sotto il campo dice quante ne restano.
   Si azzerano a mezzanotte UTC (l'una di notte in Italia).
-- Mai film già in calendario nella stanza aperta.
-- I risultati restano finché non cambi scheda e non si salvano da nessuna parte.
+- Mai film già in calendario nella stanza aperta, né film che hai già salvato.
+- **I film trovati si salvano sul tuo account** e li ritrovi su telefono e PC, sotto "I tuoi consigli salvati".
+  Restano finché non li togli con la ✕, uno per uno. Se qualcuno propone uno di quei film nella stanza, resta con
+  l'etichetta "Già in calendario".
 - **Privacy:** all'IA arriva solo il testo che scrivi, mai nomi o email.
 
 ### Cosa devi fare tu
@@ -22,7 +24,7 @@ L'ultimo giro di lavoro è sul branch `consigliami-ia`; più sotto ci sono i gir
 2. Scegli il modello dell'IA con [`worker/prove-ia.md`](worker/prove-ia.md) e scrivilo in `AI_MODEL`; aggiungi
    `DAILY_AI_LIMIT` = `3`.
 3. Aggiorna il Worker incollando il nuovo `worker/index.js` e premi Deploy.
-4. Unisci la PR. Le regole Firestore non cambiano.
+4. **Pubblica le nuove regole Firestore** (servono per salvare i consigli), poi unisci la PR.
 
 ### Come l'abbiamo provata
 - **Servizio:** 50 test automatici, 13 nuovi per `/suggest`: validazione, limite di 3 (la quarta riceve 429),
@@ -30,9 +32,13 @@ L'ultimo giro di lavoro è sul branch `consigliami-ia`; più sotto ci sono i gir
   allentamento dei filtri, nessun identificativo inviato all'IA, consiglio restituito in caso di errore, funzione
   di normalizzazione identica a quella del sito.
 - **App nel browser** (360 px, servizio simulato): testo troppo corto, contatore, attesa, testo inviato su una riga,
-  esclusioni, consigli rimasti, risultati che spariscono cambiando scheda, limite raggiunto (anche dopo la ricarica
-  e da un altro dispositivo), neuroni esauriti, offline.
-- **Non provato:** l'IA vera di Cloudflare, KV vero e TMDB vero. Va provato a mano dopo la configurazione.
+  esclusioni, consigli rimasti, salvataggio sull'account, consigli che restano cambiando scheda e si accumulano,
+  esclusione dei già salvati, ✕ per togliere, etichetta "Già in calendario", limite raggiunto (anche dopo la
+  ricarica e da un altro dispositivo), neuroni esauriti, offline.
+- **Regole:** test per i consigli salvati pronti in `test/regole.test.mjs` (solo il proprietario legge, scrive e
+  toglie; dati validati), da lanciare con l'emulatore.
+- **Non provato:** l'IA vera di Cloudflare, KV vero, TMDB vero e le regole sull'emulatore. Va provato a mano dopo la
+  configurazione.
 
 ---
 

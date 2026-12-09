@@ -1,4 +1,4 @@
-// Test delle regole Firestore sui campi TMDB delle settimane, con l'emulatore di Firestore.
+// Test delle regole Firestore sui campi TMDB delle settimane e sui consigli salvati, con l'emulatore di Firestore.
 // Nessuna dipendenza npm: parla con l'emulatore via REST.
 //
 // Si lancia dalla cartella del progetto (servono firebase-tools e Java):
@@ -14,7 +14,10 @@ const skip = !HOST && "manca l'emulatore (FIRESTORE_EMULATOR_HOST)";
 
 // --- Valori in formato REST di Firestore ---------------------------------------
 
+const TS = { __timestamp: true };   // segnaposto per un timestamp
+
 function toValue(v) {
+    if (v === TS) return { timestampValue: new Date().toISOString() };
     if (v === null) return { nullValue: null };
     if (Array.isArray(v)) return { arrayValue: { values: v.map(toValue) } };
     if (typeof v === "string") return { stringValue: v };
@@ -174,4 +177,58 @@ test("le settimane create come oggi (senza campi TMDB) passano ancora", { skip }
         startDate: "2026-12-21", proposerUid: MEMBER, movieTitle: "", eventDate: "", eventTime: "",
         notes: "", status: "da_proporre"
     }), OK);
+});
+
+// --- Consigli salvati: users/{uid}/savedSuggestions/{tmdbId} ------------------------
+
+async function write(uid, path, data) {
+    const res = await fetch(`${BASE}/${path}`, {
+        method: "PATCH",
+        headers: { Authorization: `Bearer ${tokenFor(uid)}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ fields: toFields(data) })
+    });
+    await res.text();
+    return res.status;
+}
+
+async function readDoc(uid, path) {
+    const res = await fetch(`${BASE}/${path}`, { headers: { Authorization: `Bearer ${tokenFor(uid)}` } });
+    await res.text();
+    return res.status;
+}
+
+async function removeDoc(uid, path) {
+    const res = await fetch(`${BASE}/${path}`, { method: "DELETE", headers: { Authorization: `Bearer ${tokenFor(uid)}` } });
+    await res.text();
+    return res.status;
+}
+
+const SAVED = {
+    tmdbId: 949, title: "Heat - La sfida", year: 1995, posterPath: "/heatposter1.jpg",
+    genres: ["Crime", "Thriller"], why: "Crime, voto 7,9", query: "un thriller anni novanta", savedAt: TS
+};
+const SP = `users/${MEMBER}/savedSuggestions/949`;
+
+test("consigli salvati: il proprietario salva, legge e toglie", { skip }, async () => {
+    assert.equal(await write(MEMBER, SP, SAVED), OK);
+    assert.equal(await readDoc(MEMBER, SP), OK);
+    assert.equal(await removeDoc(MEMBER, SP), OK);
+});
+
+test("consigli salvati: nessun altro li legge, scrive o toglie", { skip }, async () => {
+    assert.equal(await write(MEMBER, SP, SAVED), OK);
+    assert.equal(await readDoc(ADMIN, SP), DENIED);
+    assert.equal(await write(ADMIN, SP, SAVED), DENIED);
+    assert.equal(await removeDoc(ADMIN, SP), DENIED);
+});
+
+test("consigli salvati: dati non validi negati", { skip }, async () => {
+    assert.equal(await write(MEMBER, `users/${MEMBER}/savedSuggestions/123`, SAVED), DENIED, "id diverso da tmdbId");
+    assert.equal(await write(MEMBER, SP, { ...SAVED, posterPath: "https://evil.example/x.jpg" }), DENIED);
+    assert.equal(await write(MEMBER, SP, { ...SAVED, genres: ["A", "B", "C", "D", "E", "F"] }), DENIED);
+    assert.equal(await write(MEMBER, SP, { ...SAVED, query: "x".repeat(401) }), DENIED);
+    assert.equal(await write(MEMBER, SP, { ...SAVED, altro: "campo" }), DENIED);
+    assert.equal(await write(MEMBER, SP, { ...SAVED, year: 1700 }), DENIED);
+    assert.equal(await write(MEMBER, SP, { ...SAVED, savedAt: "ieri" }), DENIED);
+    assert.equal(await write(MEMBER, SP, { ...SAVED, year: null, posterPath: "" }), OK, "anno e copertina possono mancare");
 });

@@ -29,6 +29,9 @@ statico e gira su GitHub Pages: https://fabiosposato.github.io/Cineclub-Basito/
   settimana della stanza (di chiunque e in qualsiasi stato). Un tocco apre la scheda film.
   Nel blocco **Cerca con una descrizione** si scrive che film si ha voglia di vedere: un'IA lo trasforma in generi,
   parole chiave e periodo, e TMDB trova 3 film. Al massimo 3 richieste al giorno per persona, in tutte le stanze.
+  I film trovati si salvano sull'account (si ritrovano su ogni dispositivo) e restano finché non li togli con ✕;
+  quelli già in calendario nella stanza aperta hanno l'etichetta "Già in calendario". Le ricerche nuove non
+  ripropongono film già salvati.
 - **Voti.** Quando il film è segnato *Visto ✓* ognuno dà il suo voto da 1 a 10 (anche mezzi punti) con un commento
   facoltativo. Il voto si può cambiare o rimuovere. Un voto per persona per film.
 - **Classifica.** Media voti per film, podio, miglior curatore (media dei film proposti) e qualche statistica
@@ -147,6 +150,8 @@ test/consigli.test.mjs test della logica dei consigli (node --test)
 ```
 users/{uid}                           username (name) e username minuscolo (nameKey)
 usernames/{username minuscolo}        uid del proprietario: garantisce che ogni username sia unico
+users/{uid}/savedSuggestions/{tmdbId} consigli con descrizione salvati (titolo, anno, copertina, generi,
+                                      motivo, descrizione d'origine): li vede e li toglie solo il proprietario
 rooms/{stanza}                        clubName, members [ordine dei turni], admins [subadmin]
 rooms/{stanza}/profiles/{uid}         prova d'ingresso con l'invito (nei profili vecchi anche il nome di allora)
 rooms/{stanza}/invites/{codice}       inviti (scadenza, revocato, nome della stanza)
@@ -228,7 +233,9 @@ Firestore.
 Consigli con descrizione: all'IA arriva solo il testo scritto dall'utente (mai nomi, email o identificativi).
 L'IA restituisce generi, parole chiave e periodo; il Worker li controlla con uno schema rigido e cerca i film con
 `/discover/movie` di TMDB, allentando i filtri (prima le parole chiave, poi gli anni) se restano meno di 3 film. Il
-motivo di ogni consiglio ("Thriller, parola chiave noir, voto 7,4") si costruisce senza IA. Il limite giornaliero
+motivo di ogni consiglio ("Thriller, parola chiave noir, voto 7,4") si costruisce senza IA. I film trovati si salvano
+sull'account in `users/{uid}/savedSuggestions` (unica eccezione al "niente risposte di TMDB su Firestore": pochi
+campi, scelti dall'utente). Il limite giornaliero
 si conta in KV con la chiave `ai:<uid>:<giorno UTC>`; se l'IA o TMDB falliscono, il consiglio viene restituito.
 
 ---
