@@ -15,6 +15,7 @@
 //   GET /                pubblico: dice solo che il servizio risponde (per la prova dal browser)
 //   GET /search?q=       cerca film su TMDB (massimo 8)
 //   GET /movie/:id       dettagli di un film
+//   GET /recommendations?ids=1,2,3   film consigliati da TMDB per quei film (massimo 5 id), uniti
 //
 // Ogni richiesta (tranne GET /) porta "Authorization: Bearer <ID token Firebase>".
 // Errori: JSON { "error": codice } con lo stato HTTP giusto.
@@ -26,6 +27,8 @@ const SEARCH_TTL = 600;          // 10 minuti
 const DETAILS_TTL = 86400;       // 24 ore
 const MAX_SEARCH_RESULTS = 8;
 const MAX_CAST = 5;
+const MAX_REC_SOURCES = 5;
+const MAX_REC_RESULTS = 20;
 const CLOCK_SKEW = 60;           // secondi di tolleranza sugli orologi
 
 // Stessa regola di firestore.rules: solo percorsi TMDB, mai un indirizzo qualsiasi.
@@ -63,14 +66,16 @@ async function handleRequest(request, env, ctx) {
         }
 
         const isSearch = path === "/search";
+        const isRecs = path === "/recommendations";
         const movieMatch = path.match(/^\/movie\/([^/]+)$/);
-        if (!isSearch && !movieMatch) return json({ error: "not_found" }, 404, cors);
+        if (!isSearch && !isRecs && !movieMatch) return json({ error: "not_found" }, 404, cors);
         if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405, cors);
 
         const user = await verifyFirebaseToken(request.headers.get("Authorization"), env);
         if (!user) return json({ error: "unauthorized" }, 401, cors);
 
         if (isSearch) return await searchMovies(url, request, env, ctx, cors);
+        if (isRecs) return await recommendations(url, request, env, ctx, cors);
         return await movieDetails(movieMatch[1], request, env, ctx, cors);
     } catch (err) {
         if (err instanceof HttpError) return json({ error: err.code }, err.status, cors);
@@ -342,4 +347,99 @@ async function movieDetails(rawId, request, env, ctx, cors) {
         };
     });
     return json({ movie }, 200, cors);
+}
+
+// Generi di TMDB in italiano (id -> nome), tenuti in cache 24 ore. Se TMDB non risponde, niente generi.
+async function genreNames(request, env, ctx) {
+    try {
+        const list = await cached(request, ctx, "/__cache/genres-it", DETAILS_TTL, async () => {
+            const data = await tmdb(env, "/genre/movie/list?language=it-IT");
+            return (data.genres || [])
+                .filter((g) => Number.isInteger(g.id))
+                .map((g) => ({ id: g.id, name: cleanText(g.name, 30) }))
+                .filter((g) => g.name);
+        });
+        return new Map(list.map((g) => [g.id, g.name]));
+    } catch {
+        return new Map();
+    }
+}
+
+// Raccomandazioni di TMDB per un film, già pulite, in cache 24 ore.
+function recommendationsFor(id, request, env, ctx) {
+    return cached(request, ctx, `/__cache/rec/${id}`, DETAILS_TTL, async () => {
+        let data;
+        try {
+            data = await tmdb(env, `/movie/${id}/recommendations?language=it-IT&page=1`);
+        } catch (err) {
+            if (err instanceof HttpError && err.code === "not_found") return [];
+            throw err;
+        }
+        return (data.results || [])
+            .filter((m) => Number.isInteger(m.id) && m.id > 0 && !m.adult)
+            .map((m) => ({
+                id: m.id,
+                title: cleanText(m.title, 200) || cleanText(m.original_title, 200),
+                originalTitle: cleanText(m.original_title, 200),
+                year: yearOf(m.release_date),
+                posterPath: cleanPosterPath(m.poster_path),
+                genreIds: (m.genre_ids || []).filter(Number.isInteger).slice(0, 5),
+                voteAverage: typeof m.vote_average === "number" ? Math.round(m.vote_average * 10) / 10 : 0,
+                voteCount: Number.isInteger(m.vote_count) ? m.vote_count : 0
+            }));
+    });
+}
+
+// Per ogni film i consigliati di TMDB, uniti: prima quelli consigliati da più film dell'utente, poi
+// per voto e numero di voti. Massimo 20 candidati; le esclusioni le fa il sito, che conosce la stanza.
+async function recommendations(url, request, env, ctx, cors) {
+    const raw = (url.searchParams.get("ids") || "").split(",").map((s) => s.trim()).filter(Boolean);
+    if (raw.length === 0 || raw.length > MAX_REC_SOURCES || raw.some((s) => !/^\d{1,10}$/.test(s))) {
+        throw new HttpError(400, "bad_request");
+    }
+    const ids = [...new Set(raw.map(Number))];
+    if (ids.some((id) => id < 1 || id > 2147483647)) throw new HttpError(400, "bad_request");
+
+    const [genres, ...results] = await Promise.all([
+        genreNames(request, env, ctx),
+        ...ids.map((id) => recommendationsFor(id, request, env, ctx).then(
+            (list) => ({ ok: true, list }),
+            (err) => ({ ok: false, err })
+        ))
+    ]);
+    // Se TMDB fallisce per tutti i film, errore; se fallisce per qualcuno, si usa il resto.
+    if (results.every((r) => !r.ok)) {
+        const err = results[0].err;
+        throw err instanceof HttpError ? err : new HttpError(502, "upstream");
+    }
+
+    const sources = new Set(ids);
+    const merged = new Map();
+    results.forEach((r, i) => {
+        if (!r.ok) return;
+        for (const m of r.list) {
+            if (sources.has(m.id) || !m.posterPath) continue;
+            const entry = merged.get(m.id) || { ...m, because: [] };
+            if (!entry.because.includes(ids[i])) entry.because.push(ids[i]);
+            merged.set(m.id, entry);
+        }
+    });
+
+    const items = [...merged.values()]
+        .sort((a, b) => (b.because.length - a.because.length)
+            || (b.voteAverage - a.voteAverage)
+            || (b.voteCount - a.voteCount))
+        .slice(0, MAX_REC_RESULTS)
+        .map((m) => ({
+            tmdbId: m.id,
+            title: m.title,
+            originalTitle: m.originalTitle,
+            year: m.year,
+            posterPath: m.posterPath,
+            genres: m.genreIds.map((g) => genres.get(g)).filter(Boolean).slice(0, 5),
+            because: m.because,
+            voteAverage: m.voteAverage,
+            voteCount: m.voteCount
+        }));
+    return json({ items }, 200, cors);
 }

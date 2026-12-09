@@ -1,7 +1,35 @@
 # Cineclub: cosa è cambiato
 
 Ciao Fabio! Qui trovi cosa abbiamo aggiunto nell'app, perché, e cosa devi fare tu.
-L'ultimo giro di lavoro è sul branch `tmdb-copertine`; più sotto ci sono i giri precedenti.
+L'ultimo giro di lavoro è sul branch `consigliami-automatici`; più sotto ci sono i giri precedenti.
+
+---
+
+## Consigliami: i consigli "Per te"
+
+### Cosa c'è di nuovo
+- In basso c'è una quarta scheda, **Consigliami**. Il blocco **Per te** propone 3 film per la stanza aperta, con
+  copertina, anno, generi e il motivo ("Simile a «Dune»"). Un tocco apre la scheda film.
+- **Quando si sblocca:** dopo almeno 2 film proposti da te, scelti dalla ricerca, segnati *Visto ✓* e di settimane
+  già passate. Prima la scheda dice quanti ne mancano.
+- **Mai un film già in calendario:** se qualcuno della stanza propone uno dei film consigliati, sparisce dai consigli
+  di tutti e sale il successivo. Valgono anche i titoli scritti a mano nelle settimane vecchie.
+- Niente IA e nessun limite giornaliero: sono le raccomandazioni di TMDB per i tuoi ultimi 5 film. Restano sul
+  telefono 24 ore, quindi aprire la scheda non consuma richieste.
+
+### Cosa devi fare tu
+1. **Aggiorna il Worker su Cloudflare:** Edit code, cancella tutto, incolla il nuovo `worker/index.js`, Deploy.
+   Segreto e variabili restano. Senza questo passo la scheda mostra "TMDB non risponde".
+2. Unisci la PR. Le regole Firestore **non** cambiano.
+
+### Come l'abbiamo provata
+- **Servizio:** 35 test automatici, 6 nuovi per `/recommendations` (unione, ordine, massimo 20, errori parziali,
+  cache, accesso).
+- **Logica:** 6 test su titoli normalizzati, soglia dei 2 film, esclusioni e motivo.
+- **App nel browser** (360 px, Firebase e servizio simulati): soglia, consigli, esclusione per titolo, film scelto
+  da un altro che sparisce senza nuove chiamate, cache dopo la ricarica, errore e Riprova, scheda film, 4 schede
+  leggibili.
+- **Non provato:** TMDB vero per le raccomandazioni.
 
 ---
 
