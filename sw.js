@@ -1,7 +1,7 @@
 // Service worker: tiene in cache l'interfaccia così l'app si apre subito e resta installabile.
 // I dati non passano da qui: li sincronizza Firestore con la sua cache offline.
 // Quando cambi i file dell'app, aumenta VERSION per far scaricare la versione nuova a tutti.
-const VERSION = "cineclub-v1";
+const VERSION = "cineclub-v2";
 const APP_SHELL = [
     "./",
     "./index.html",

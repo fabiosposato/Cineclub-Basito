@@ -115,7 +115,7 @@ Per questo il link con `#cloud=...` non serve più.
 4. **Email in italiano** (facoltativo): Authentication, Templates, cambia la lingua delle email in italiano.
 
 ### Primo avvio
-1. Apri l'app e accedi con `iobasito@cineclub.local`.
+1. Apri l'app e accedi con `admin@cineclub.local`.
 2. L'app vede che il cineclub non esiste ancora e ti chiede di crearlo (nome del club e tuo nome). Diventi admin.
 3. Da Impostazioni crea il link d'invito e mandalo nel gruppo.
 4. Quando sono entrati tutti, sistema l'ordine dei turni e aggiungi le settimane dal calendario.
