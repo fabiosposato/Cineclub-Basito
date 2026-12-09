@@ -13,9 +13,13 @@ statico e gira su GitHub Pages: https://fabiosposato.github.io/Cineclub-Basito/
   della stanza in alto. Ogni stanza ha i suoi membri, turni, film, voti e inviti.
 - **Calendario a settimane.** Ogni settimana ha una persona di turno che propone il film. I turni seguono l'ordine
   dei membri della stanza. La settimana corrente è evidenziata, quelle passate finiscono nell'Archivio.
-- **Proposta del film.** Chiunque nella stanza può scrivere il titolo, scegliere **giorno e ora** della serata (con
+- **Proposta del film.** Chiunque nella stanza cerca il film su TMDB mentre scrive (copertina, anno, titolo
+  originale) e lo sceglie, oppure lo scrive a mano come titolo libero. Poi può scegliere **giorno e ora** della serata (con
   il selettore di data e ora del telefono), aggiungere note e cambiare lo stato: *Da proporre*, *In programma*,
   *Visto ✓*.
+- **Copertine e scheda film.** Le settimane con un film scelto da TMDB mostrano copertina, anno e generi; un tocco
+  apre la scheda con regista, attori, durata e trama (in sola lettura, uguale per tutti). Le miniature compaiono
+  anche nei voti e in classifica. I film scritti a mano restano senza copertina.
 - **Aggiungi al calendario.** Quando la serata ha un giorno, il pulsante **Calendario** sulla settimana la aggiunge a Google Calendar oppure
   scarica un file `.ics` che si apre con il calendario di iPhone, Outlook e gli altri. Con l'ora l'evento dura
   due ore e mezza; senza ora è un evento di tutto il giorno.
@@ -110,7 +114,8 @@ settimane future ancora vuote (senza film né voti); le settimane passate o già
 ```
 index.html            pagina unica: schermate, viste e modali
 js/app.js             tutta la logica (accesso, stanze, username, calendario, voti, classifica, pannelli)
-js/firebase-config.js config Firebase, email del super admin, stanza originale, emulatori
+js/tmdb.js            ricerca dei film, copertine e scheda film (parla con il servizio Cloudflare)
+js/firebase-config.js config Firebase, email del super admin, stanza originale, emulatori, WORKER_URL
 css/input.css         sorgente Tailwind (tema e componenti)
 css/app.css           CSS compilato, quello che carica la pagina (non modificarlo a mano)
 firestore.rules       regole di sicurezza da pubblicare su Firebase
@@ -119,6 +124,10 @@ sw.js                 service worker (cache dell'app per avvio veloce e offline)
 manifest.json         dati per l'installazione come app
 icons/                icone SVG e PNG (192, 512, maskable, apple-touch)
 CAMBIAMENTI.md        cosa è cambiato rispetto alle versioni precedenti
+worker/index.js       servizio Cloudflare: fa da tramite verso TMDB e custodisce il token
+worker/test/          test del servizio (node --test)
+worker/GUIDA-CLOUDFLARE.md  come pubblicare il servizio, passo per passo
+test/regole.test.mjs  test delle regole Firestore sui dati TMDB (con l'emulatore)
 ```
 
 ### Dati su Firestore
@@ -129,8 +138,21 @@ rooms/{stanza}                        clubName, members [ordine dei turni], admi
 rooms/{stanza}/profiles/{uid}         prova d'ingresso con l'invito (nei profili vecchi anche il nome di allora)
 rooms/{stanza}/invites/{codice}       inviti (scadenza, revocato, nome della stanza)
 rooms/{stanza}/weeks/{id}             settimane: data di inizio, turno, film, giorno e ora, note, stato
+                                      e, se il film è scelto da TMDB, tmdbId, posterPath, releaseYear, genres
 rooms/{stanza}/ratings/{week_uid}     un voto per persona per settimana
 ```
+
+I quattro campi TMDB della settimana sono facoltativi (le settimane vecchie non li hanno):
+
+| Campo | Contenuto |
+|---|---|
+| `tmdbId` | id del film su TMDB, `null` per un titolo libero |
+| `posterPath` | percorso della copertina, per esempio `/abc123.jpg` (mai l'indirizzo intero); vuoto se manca |
+| `releaseYear` | anno di uscita, `null` se non c'è |
+| `genres` | fino a 5 generi in italiano |
+
+L'indirizzo della copertina si costruisce nel browser: `https://image.tmdb.org/t/p/` + misura (`w92` miniature,
+`w185` card, `w342` scheda) + `posterPath`. Su Firestore non si salvano copie delle risposte di TMDB.
 
 La stanza originale, creata quando l'app aveva un cineclub solo, è `rooms/cineclub-basito` (`LEGACY_ROOM_ID` in
 `js/firebase-config.js`).
@@ -148,10 +170,40 @@ dominio.
    Ripeti ogni volta che il file cambia.
 2. **Login:** Authentication, Sign-in method, attiva "Email/Password".
 3. **API key:** console.cloud.google.com, progetto `cineclub-basito`, API e servizi, Credenziali, "Browser key",
-   Restrizioni delle applicazioni: "Siti web" con `https://fabiosposato.github.io/*` (più `http://localhost/*` per
-   provarla in locale).
+   Restrizioni delle applicazioni: "Siti web" con `https://fabiosposato.github.io/*`,
+   `https://cineclub-basito.firebaseapp.com/*` e `https://cineclub-basito.web.app/*` (più `http://localhost/*` per
+   provarla in locale). I due domini di Firebase servono: i link delle email (verifica, cambio email, password
+   dimenticata) aprono una pagina lì, e senza quei domini la chiave viene rifiutata e la pagina dice "link scaduto
+   o già usato".
 4. **Email in italiano** (facoltativo): Authentication, Templates, lingua italiano. Lì ci sono anche i testi delle
    email di verifica e di cambio email.
+
+---
+
+## Servizio Cloudflare e TMDB
+
+La ricerca dei film passa da un **Worker Cloudflare** (`worker/index.js`, piano gratuito): il sito gli manda l'ID
+token Firebase dell'utente, il Worker lo verifica e chiede i dati a TMDB con il suo token. Il token TMDB vive
+**solo** come segreto su Cloudflare: mai nel repo, nei commit o nel codice del browser. Nel browser c'è solo
+l'indirizzo pubblico del Worker, `WORKER_URL` in `js/firebase-config.js`; finché è vuoto la ricerca è spenta e il
+titolo si scrive a mano.
+
+Configurazione del Worker (nomi esatti, pannello Cloudflare):
+
+| Tipo | Nome | Valore |
+|---|---|---|
+| Secret | `TMDB_READ_TOKEN` | Read Access Token di TMDB |
+| Text | `FIREBASE_PROJECT_ID` | `cineclub-basito` |
+| Text | `ALLOWED_ORIGINS` | `https://fabiosposato.github.io,http://localhost:8000` |
+
+Endpoint: `GET /` (prova, senza accesso), `GET /search?q=` (massimo 8 film), `GET /movie/:id` (dettagli). Gli
+errori sono JSON `{ "error": codice }`. La guida passo per passo è in
+[`worker/GUIDA-CLOUDFLARE.md`](worker/GUIDA-CLOUDFLARE.md). Quando `worker/index.js` cambia, va incollato di nuovo
+nell'editor di Cloudflare.
+
+Dati in italiano (`language=it-IT`), senza contenuti per adulti. L'attribuzione richiesta da TMDB è in fondo alle
+impostazioni della stanza (ingranaggio). I dettagli dei film restano sul telefono per 24 ore, le copertine nella
+cache del service worker (al massimo 150).
 
 ---
 
@@ -175,6 +227,14 @@ L'interfaccia degli emulatori (http://127.0.0.1:4000) mostra dati e account. Per
 `mattifabi@gmail.com`, poi in Authentication segna l'email come verificata (oppure apri il link di verifica che
 l'emulatore stampa nel terminale) ed esci e rientra.
 
+### Test
+- Servizio Cloudflare: `node --test "worker/test/*.test.mjs"` (Node 20 o più recente, nessuna dipendenza).
+- Regole Firestore sui dati TMDB: `firebase emulators:exec --only firestore "node --test test/regole.test.mjs"`.
+
+Con gli emulatori (`?emulatori`) i token di Firebase non sono firmati e il Worker vero li rifiuta: in locale la
+ricerca dei film risponde "Sessione scaduta". Per provarla in locale apri la pagina senza `?emulatori` (dati veri)
+da `http://localhost:8000`, che è tra le `ALLOWED_ORIGINS`.
+
 ### Rigenerare il CSS
 Le classi Tailwind usate in `index.html` e `js/` finiscono in `css/app.css`, che va rigenerato dopo ogni modifica
 alle classi. Si usa l'eseguibile standalone di Tailwind v4 (niente Node richiesto): scaricalo da
@@ -187,7 +247,7 @@ tailwindcss -i css/input.css -o css/app.css --minify
 
 ### Pubblicare una nuova versione
 1. Se hai cambiato classi, rigenera `css/app.css`.
-2. In `sw.js` aumenta `VERSION` (per esempio da `cineclub-v3` a `cineclub-v4`): così telefoni e browser scaricano i
+2. In `sw.js` aumenta `VERSION` (per esempio da `cineclub-v4` a `cineclub-v5`): così telefoni e browser scaricano i
    file nuovi invece di tenere quelli in cache.
 3. Se hai cambiato `firestore.rules`, ripubblicale (vedi sopra). Se app e regole cambiano insieme, pubblica le regole
    nello stesso momento in cui pubblichi l'app.

@@ -1,0 +1,177 @@
+// Test delle regole Firestore sui campi TMDB delle settimane, con l'emulatore di Firestore.
+// Nessuna dipendenza npm: parla con l'emulatore via REST.
+//
+// Si lancia dalla cartella del progetto (servono firebase-tools e Java):
+//   firebase emulators:exec --only firestore "node --test test/regole.test.mjs"
+// Senza emulatore i test vengono saltati.
+import { test, before, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+
+const HOST = process.env.FIRESTORE_EMULATOR_HOST;
+const PROJECT = process.env.GCLOUD_PROJECT || "cineclub-basito";
+const BASE = `http://${HOST}/v1/projects/${PROJECT}/databases/(default)/documents`;
+const skip = !HOST && "manca l'emulatore (FIRESTORE_EMULATOR_HOST)";
+
+// --- Valori in formato REST di Firestore ---------------------------------------
+
+function toValue(v) {
+    if (v === null) return { nullValue: null };
+    if (Array.isArray(v)) return { arrayValue: { values: v.map(toValue) } };
+    if (typeof v === "string") return { stringValue: v };
+    if (typeof v === "boolean") return { booleanValue: v };
+    if (Number.isInteger(v)) return { integerValue: String(v) };
+    if (typeof v === "number") return { doubleValue: v };
+    throw new Error(`valore non gestito: ${v}`);
+}
+const toFields = (obj) => Object.fromEntries(Object.entries(obj).map(([k, v]) => [k, toValue(v)]));
+
+// Token non firmato: l'emulatore lo accetta (in produzione no).
+function tokenFor(uid) {
+    const now = Math.floor(Date.now() / 1000);
+    const part = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
+    return `${part({ alg: "none", typ: "JWT" })}.${part({
+        iss: `https://securetoken.google.com/${PROJECT}`,
+        aud: PROJECT,
+        sub: uid,
+        user_id: uid,
+        iat: now,
+        exp: now + 3600,
+        auth_time: now,
+        firebase: { sign_in_provider: "password", identities: {} }
+    })}.`;
+}
+
+// "owner" scavalca le regole: serve solo a preparare i dati.
+async function seed(path, data) {
+    const res = await fetch(`${BASE}/${path}`, {
+        method: "PATCH",
+        headers: { Authorization: "Bearer owner", "Content-Type": "application/json" },
+        body: JSON.stringify({ fields: toFields(data) })
+    });
+    assert.equal(res.status, 200, `seed ${path}: ${await res.text()}`);
+}
+
+// Aggiorna solo i campi passati, come updateDoc dell'app. Restituisce lo stato HTTP.
+async function update(uid, path, data) {
+    const mask = Object.keys(data).map((k) => `updateMask.fieldPaths=${encodeURIComponent(k)}`).join("&");
+    const res = await fetch(`${BASE}/${path}?${mask}&currentDocument.exists=true`, {
+        method: "PATCH",
+        headers: { Authorization: `Bearer ${tokenFor(uid)}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ fields: toFields(data) })
+    });
+    await res.text();
+    return res.status;
+}
+
+async function create(uid, collectionPath, id, data) {
+    const res = await fetch(`${BASE}/${collectionPath}?documentId=${id}`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${tokenFor(uid)}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ fields: toFields(data) })
+    });
+    await res.text();
+    return res.status;
+}
+
+const OK = 200;
+const DENIED = 403;
+const MEMBER = "membro1";
+const ADMIN = "subadmin1";
+const OUTSIDER = "estraneo";
+
+const VALID = {
+    movieTitle: "Dune",
+    tmdbId: 438631,
+    posterPath: "/d5NXSklXo0qyIYkgV94XAgMIckC.jpg",
+    releaseYear: 2021,
+    genres: ["Fantascienza", "Avventura"]
+};
+
+before(async () => {
+    if (skip) return;
+    const res = await fetch(`http://${HOST}/`);
+    assert.ok(res.ok, "emulatore non raggiungibile");
+});
+
+beforeEach(async () => {
+    if (skip) return;
+    await fetch(`http://${HOST}/emulator/v1/projects/${PROJECT}/databases/(default)/documents`, { method: "DELETE" });
+    await seed("rooms/r1", { clubName: "Amici", members: [MEMBER, ADMIN], admins: [ADMIN] });
+    // Settimana vecchia: niente campi TMDB, come quelle già in calendario.
+    await seed("rooms/r1/weeks/vecchia", {
+        startDate: "2026-11-30", proposerUid: MEMBER, movieTitle: "Heat", eventDate: "", eventTime: "",
+        notes: "", status: "visto"
+    });
+    await seed("rooms/r1/weeks/nuova", {
+        startDate: "2026-12-14", proposerUid: MEMBER, movieTitle: "", eventDate: "", eventTime: "",
+        notes: "", status: "da_proporre"
+    });
+});
+
+const W = "rooms/r1/weeks/nuova";
+
+test("un membro salva film e dati TMDB validi", { skip }, async () => {
+    assert.equal(await update(MEMBER, W, { ...VALID, status: "in_programma" }), OK);
+});
+
+test("un membro torna a un titolo libero (campi svuotati)", { skip }, async () => {
+    assert.equal(await update(MEMBER, W, { ...VALID }), OK);
+    assert.equal(await update(MEMBER, W, { movieTitle: "Film di Marco", tmdbId: null, posterPath: "", releaseYear: null, genres: [] }), OK);
+});
+
+test("posterPath con un indirizzo https: negato", { skip }, async () => {
+    assert.equal(await update(MEMBER, W, { ...VALID, posterPath: "https://evil.example/x.jpg" }), DENIED);
+    assert.equal(await update(MEMBER, W, { ...VALID, posterPath: "/../../x.jpg" }), DENIED);
+    assert.equal(await update(MEMBER, W, { ...VALID, posterPath: "/abc.gif" }), DENIED);
+});
+
+test("tmdbId testuale, zero o negativo: negato", { skip }, async () => {
+    assert.equal(await update(MEMBER, W, { ...VALID, tmdbId: "438631" }), DENIED);
+    assert.equal(await update(MEMBER, W, { ...VALID, tmdbId: -5 }), DENIED);
+    assert.equal(await update(MEMBER, W, { ...VALID, tmdbId: 0 }), DENIED);
+    assert.equal(await update(MEMBER, W, { ...VALID, tmdbId: 1.5 }), DENIED);
+});
+
+test("releaseYear fuori intervallo o non intero: negato", { skip }, async () => {
+    assert.equal(await update(MEMBER, W, { ...VALID, releaseYear: 1700 }), DENIED);
+    assert.equal(await update(MEMBER, W, { ...VALID, releaseYear: 2200 }), DENIED);
+    assert.equal(await update(MEMBER, W, { ...VALID, releaseYear: "2021" }), DENIED);
+});
+
+test("generi: massimo 5, solo stringhe da 1 a 30 caratteri", { skip }, async () => {
+    assert.equal(await update(MEMBER, W, { ...VALID, genres: ["A", "B", "C", "D", "E"] }), OK);
+    assert.equal(await update(MEMBER, W, { ...VALID, genres: ["A", "B", "C", "D", "E", "F"] }), DENIED);
+    assert.equal(await update(MEMBER, W, { ...VALID, genres: ["Dramma", 7] }), DENIED);
+    assert.equal(await update(MEMBER, W, { ...VALID, genres: ["x".repeat(31)] }), DENIED);
+    assert.equal(await update(MEMBER, W, { ...VALID, genres: [""] }), DENIED);
+    assert.equal(await update(MEMBER, W, { ...VALID, genres: "Dramma" }), DENIED);
+});
+
+test("un membro non aggiunge campi non previsti", { skip }, async () => {
+    assert.equal(await update(MEMBER, W, { ...VALID, posterUrl: "https://x.example/a.jpg" }), DENIED);
+    assert.equal(await update(MEMBER, W, { ...VALID, proposerUid: MEMBER }), OK, "proposerUid uguale: non cambia");
+    assert.equal(await update(MEMBER, W, { ...VALID, proposerUid: ADMIN }), DENIED, "il turno lo cambia chi gestisce");
+});
+
+test("le settimane vecchie senza campi TMDB restano modificabili", { skip }, async () => {
+    const OLD = "rooms/r1/weeks/vecchia";
+    assert.equal(await update(MEMBER, OLD, { notes: "Da Fabio" }), OK);
+    assert.equal(await update(MEMBER, OLD, { movieTitle: "Heat - La sfida" }), OK);
+    assert.equal(await update(ADMIN, OLD, { notes: "Da Marco" }), OK);
+});
+
+test("chi non è membro della stanza non scrive", { skip }, async () => {
+    assert.equal(await update(OUTSIDER, W, { ...VALID }), DENIED);
+});
+
+test("chi gestisce: dati validi sì, indirizzo come copertina no", { skip }, async () => {
+    assert.equal(await update(ADMIN, W, { ...VALID }), OK);
+    assert.equal(await update(ADMIN, W, { ...VALID, posterPath: "https://evil.example/x.jpg" }), DENIED);
+});
+
+test("le settimane create come oggi (senza campi TMDB) passano ancora", { skip }, async () => {
+    assert.equal(await create(ADMIN, "rooms/r1/weeks", "aggiunta", {
+        startDate: "2026-12-21", proposerUid: MEMBER, movieTitle: "", eventDate: "", eventTime: "",
+        notes: "", status: "da_proporre"
+    }), OK);
+});

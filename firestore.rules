@@ -9,7 +9,8 @@ rules_version = '2';
 //   rooms/{roomId}                      clubName, members [uid in ordine di rotazione], admins [uid dei subadmin]
 //   rooms/{roomId}/profiles/{uid}       inviteCode, joinedAt (prova d'ingresso con l'invito; "name" solo nei vecchi profili)
 //   rooms/{roomId}/invites/{code}       createdBy, createdAt, expiresAt, revoked, roomName
-//   rooms/{roomId}/weeks/{weekId}       startDate (AAAA-MM-GG), proposerUid, movieTitle, eventDate, eventTime, notes, status
+//   rooms/{roomId}/weeks/{weekId}       startDate (AAAA-MM-GG), proposerUid, movieTitle, eventDate, eventTime, notes, status,
+//                                       e, se il film è stato scelto da TMDB, tmdbId, posterPath, releaseYear, genres
 //   rooms/{roomId}/ratings/{weekId_uid} weekId, uid, score (1..10), comment
 //
 // Ruoli:
@@ -180,13 +181,43 @@ service cloud.firestore {
       }
 
       match /weeks/{weekId} {
+        // Un genere: stringa da 1 a 30 caratteri. Se la lista è più corta, l'elemento non esiste e va bene.
+        function validGenreAt(genres, i) {
+          return genres.size() <= i || (genres[i] is string && genres[i].size() >= 1 && genres[i].size() <= 30);
+        }
+
+        // Dati TMDB del film: tutti facoltativi, perché le settimane vecchie non li hanno.
+        //   tmdbId       null oppure intero positivo
+        //   posterPath   '' oppure un percorso TMDB come /abc123.jpg (mai un indirizzo intero)
+        //   releaseYear  null oppure intero tra 1888 e 2100
+        //   genres       lista di massimo 5 nomi. Le regole non sanno scorrere una lista, quindi i 5
+        //                posti possibili si controllano uno per uno.
+        function validTmdbFields(d) {
+          return (d.get('tmdbId', null) == null
+              || (d.get('tmdbId', null) is int && d.get('tmdbId', null) > 0))
+            && (d.get('posterPath', '') == ''
+              || (d.get('posterPath', '') is string
+                && d.get('posterPath', '').matches('^/[A-Za-z0-9_-]{5,60}[.](jpg|png)$')))
+            && (d.get('releaseYear', null) == null
+              || (d.get('releaseYear', null) is int
+                && d.get('releaseYear', null) >= 1888 && d.get('releaseYear', null) <= 2100))
+            && d.get('genres', []) is list
+            && d.get('genres', []).size() <= 5
+            && validGenreAt(d.get('genres', []), 0)
+            && validGenreAt(d.get('genres', []), 1)
+            && validGenreAt(d.get('genres', []), 2)
+            && validGenreAt(d.get('genres', []), 3)
+            && validGenreAt(d.get('genres', []), 4);
+        }
+
         // eventDate (AAAA-MM-GG) ed eventTime (HH:MM) possono mancare nelle settimane vecchie.
         function validWeekFields(d) {
           return d.movieTitle is string && d.movieTitle.size() <= 200
             && d.notes is string && d.notes.size() <= 300
             && d.status in ['da_proporre', 'in_programma', 'visto']
             && (d.get('eventDate', '') == '' || d.get('eventDate', '').matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))
-            && (d.get('eventTime', '') == '' || d.get('eventTime', '').matches('^[0-9]{2}:[0-9]{2}$'));
+            && (d.get('eventTime', '') == '' || d.get('eventTime', '').matches('^[0-9]{2}:[0-9]{2}$'))
+            && validTmdbFields(d);
         }
 
         allow read: if canView();
@@ -197,12 +228,13 @@ service cloud.firestore {
           && request.resource.data.proposerUid is string
           && validWeekFields(request.resource.data);
 
-        // Chi gestisce cambia tutto; un membro propone il film, sceglie giorno e ora, scrive le note
-        // e aggiorna lo stato.
+        // Chi gestisce cambia tutto; un membro propone il film (anche con i dati TMDB), sceglie
+        // giorno e ora, scrive le note e aggiorna lo stato.
         allow update: if (canManage() && validWeekFields(request.resource.data))
           || (isMember()
             && request.resource.data.diff(resource.data).affectedKeys()
-                 .hasOnly(['movieTitle', 'eventDate', 'eventTime', 'notes', 'status', 'updatedAt', 'updatedBy'])
+                 .hasOnly(['movieTitle', 'eventDate', 'eventTime', 'notes', 'status', 'updatedAt', 'updatedBy',
+                          'tmdbId', 'posterPath', 'releaseYear', 'genres'])
             && validWeekFields(request.resource.data));
 
         allow delete: if canManage();
