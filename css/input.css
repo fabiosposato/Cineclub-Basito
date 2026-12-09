@@ -1,0 +1,123 @@
+/* Sorgente Tailwind. Dopo aver cambiato classi in index.html o js/, rigenera css/app.css:
+   tailwindcss -i css/input.css -o css/app.css --minify
+   (eseguibile standalone v4: github.com/tailwindlabs/tailwindcss/releases). */
+@import "tailwindcss";
+@source "../index.html";
+@source "../js";
+
+@theme {
+    --font-sans: "Inter", system-ui, -apple-system, sans-serif;
+    --color-cinema-950: #09090b;
+    --color-cinema-900: #121216;
+    --color-cinema-850: #18181f;
+    --color-cinema-800: #22222b;
+}
+
+@layer base {
+    html {
+        background-color: #09090b;
+        color-scheme: dark;
+    }
+    body {
+        -webkit-tap-highlight-color: transparent;
+        overscroll-behavior-y: none;
+    }
+    button:not(:disabled), [role="button"]:not(:disabled) {
+        cursor: pointer;
+    }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #121216; }
+    ::-webkit-scrollbar-thumb { background: #27272a; border-radius: 9999px; }
+
+    input[type=range] {
+        -webkit-appearance: none;
+        appearance: none;
+        background: transparent;
+        width: 100%;
+    }
+    input[type=range]::-webkit-slider-runnable-track {
+        height: 8px;
+        background: #27272a;
+        border-radius: 9999px;
+    }
+    input[type=range]::-webkit-slider-thumb {
+        -webkit-appearance: none;
+        height: 24px;
+        width: 24px;
+        margin-top: -8px;
+        border-radius: 50%;
+        background: #f59e0b;
+        box-shadow: 0 0 10px rgba(245, 158, 11, 0.5);
+    }
+    input[type=range]::-moz-range-track {
+        height: 8px;
+        background: #27272a;
+        border-radius: 9999px;
+    }
+    input[type=range]::-moz-range-thumb {
+        height: 24px;
+        width: 24px;
+        border: 0;
+        border-radius: 50%;
+        background: #f59e0b;
+        box-shadow: 0 0 10px rgba(245, 158, 11, 0.5);
+    }
+}
+
+@layer components {
+    .logo {
+        @apply flex items-center justify-center bg-gradient-to-br from-amber-400 to-rose-600 text-zinc-950 shadow-lg shadow-amber-500/20;
+    }
+    .card {
+        @apply rounded-2xl border border-zinc-800 bg-cinema-900;
+    }
+    /* text-base sotto sm: con font sotto i 16px iOS fa zoom automatico quando tocchi un campo */
+    .input {
+        @apply w-full rounded-xl border border-zinc-700 bg-zinc-800 px-3.5 py-2.5 text-base text-white transition placeholder:text-zinc-500 focus:border-amber-500 focus:outline-none disabled:opacity-60 sm:text-sm;
+    }
+    .label {
+        @apply mb-1 block text-xs font-semibold text-zinc-400;
+    }
+    .form-error {
+        @apply rounded-xl border border-rose-800/70 bg-rose-950/70 p-2.5 text-center text-xs font-medium text-rose-300;
+    }
+    .btn-primary {
+        @apply rounded-xl bg-amber-500 px-4 py-3 text-sm font-bold text-zinc-950 shadow-lg shadow-amber-500/20 transition hover:bg-amber-400 active:scale-95 disabled:opacity-60;
+    }
+    .btn-secondary {
+        @apply rounded-xl border border-zinc-700 bg-zinc-800 px-3 py-2 text-xs font-semibold text-zinc-200 transition hover:bg-zinc-700 active:scale-95;
+    }
+    .btn-icon {
+        @apply rounded-xl border border-zinc-700/60 bg-zinc-800/90 p-2 text-zinc-300 transition hover:bg-zinc-700 active:scale-95;
+    }
+    .tab-btn {
+        @apply rounded-lg py-2 text-xs font-bold text-zinc-400 transition;
+    }
+    .tab-btn[aria-selected="true"] {
+        @apply bg-zinc-700 text-white;
+    }
+    .nav-btn {
+        @apply flex flex-col items-center justify-center rounded-xl py-1.5 text-zinc-400 transition hover:text-zinc-200;
+    }
+    .nav-btn[aria-current="page"] {
+        @apply text-amber-400 hover:text-amber-400;
+    }
+    .status-choice {
+        @apply rounded-xl border border-zinc-700 bg-zinc-800/60 px-2 py-2 text-center text-xs font-medium text-zinc-300;
+    }
+    .modal {
+        @apply fixed inset-0 z-50 flex items-end justify-center bg-black/80 p-0 backdrop-blur-sm sm:items-center sm:p-4;
+    }
+    .modal-center {
+        @apply items-center p-4;
+    }
+    .modal-panel {
+        @apply max-h-[90dvh] w-full max-w-md space-y-4 overflow-y-auto rounded-t-3xl border border-zinc-800 bg-cinema-900 p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-3xl;
+    }
+    .modal-center .modal-panel {
+        @apply rounded-3xl;
+    }
+    .modal-close {
+        @apply rounded-full bg-zinc-800 p-2 leading-none text-zinc-400 hover:text-white;
+    }
+}
