@@ -1,0 +1,163 @@
+rules_version = '2';
+
+// Regole del Cineclub. Vanno incollate in Firebase Console > Firestore Database > Regole
+// (oppure pubblicate con `firebase deploy --only firestore:rules`).
+//
+// Struttura dati:
+//   rooms/{roomId}                      clubName, members [uid in ordine di rotazione], admins [uid]
+//   rooms/{roomId}/profiles/{uid}       name, inviteCode, joinedAt
+//   rooms/{roomId}/invites/{code}       createdBy, createdAt, expiresAt, revoked
+//   rooms/{roomId}/weeks/{weekId}       startDate (AAAA-MM-GG), proposerUid, movieTitle, notes, status
+//   rooms/{roomId}/ratings/{weekId_uid} weekId, uid, score (1..10), comment
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    // Deve coincidere con BOOTSTRAP_ADMIN_EMAIL in js/firebase-config.js.
+    function isBootstrapAdmin() {
+      return signedIn() && request.auth.token.email == 'iobasito@cineclub.local';
+    }
+
+    function validName(name) {
+      return name is string && name.size() >= 1 && name.size() <= 40;
+    }
+
+    match /rooms/{roomId} {
+
+      function roomPath() {
+        return /databases/$(database)/documents/rooms/$(roomId);
+      }
+      function room() {
+        return get(roomPath()).data;
+      }
+      function isMember() {
+        return signedIn() && request.auth.uid in room().members;
+      }
+      function isAdmin() {
+        return signedIn() && request.auth.uid in room().admins;
+      }
+      function invitePath(code) {
+        return /databases/$(database)/documents/rooms/$(roomId)/invites/$(code);
+      }
+      function validInvite(code) {
+        return code is string && code.size() > 0 && code.size() <= 64
+          && exists(invitePath(code))
+          && get(invitePath(code)).data.revoked == false
+          && get(invitePath(code)).data.expiresAt > request.time;
+      }
+      function profileAfterPath() {
+        return /databases/$(database)/documents/rooms/$(roomId)/profiles/$(request.auth.uid);
+      }
+
+      // Un utente con un invito valido aggiunge solo sé stesso in fondo alla lista membri,
+      // nella stessa scrittura in cui crea o aggiorna il proprio profilo con il codice invito.
+      function isJoining() {
+        return signedIn()
+          && !(request.auth.uid in resource.data.members)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members'])
+          && request.resource.data.members == resource.data.members.concat([request.auth.uid])
+          && existsAfter(profileAfterPath())
+          && validInvite(getAfter(profileAfterPath()).data.inviteCode);
+      }
+
+      // isBootstrapAdmin va per primo: se il documento non esiste, room() fallisce.
+      allow get: if isBootstrapAdmin() || isMember();
+      allow list: if false;
+
+      allow create: if isBootstrapAdmin()
+        && validName(request.resource.data.clubName)
+        && request.resource.data.admins == [request.auth.uid]
+        && request.resource.data.members == [request.auth.uid];
+
+      allow update: if (isAdmin()
+          && validName(request.resource.data.clubName)
+          && request.resource.data.members is list
+          && request.resource.data.admins is list
+          && request.resource.data.admins.size() > 0
+          && request.resource.data.members.hasAll(request.resource.data.admins))
+        || isJoining();
+
+      allow delete: if false;
+
+      match /profiles/{uid} {
+        allow read: if isMember() || (signedIn() && request.auth.uid == uid);
+
+        allow create: if signedIn() && request.auth.uid == uid
+          && validName(request.resource.data.name)
+          && (isBootstrapAdmin() || isMember() || validInvite(request.resource.data.inviteCode));
+
+        allow update: if (signedIn() && request.auth.uid == uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'inviteCode'])
+            && validName(request.resource.data.name))
+          || (isAdmin()
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name'])
+            && validName(request.resource.data.name));
+
+        allow delete: if false;
+      }
+
+      match /invites/{code} {
+        // Chi ha il codice può verificarlo (serve a mostrare "link scaduto" prima di unirsi).
+        allow get: if signedIn();
+        allow list: if isAdmin();
+        allow create: if isAdmin()
+          && request.resource.data.revoked == false
+          && request.resource.data.expiresAt is timestamp
+          && request.resource.data.createdBy == request.auth.uid;
+        allow update: if isAdmin()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['revoked']);
+        allow delete: if isAdmin();
+      }
+
+      match /weeks/{weekId} {
+        function validWeekFields(d) {
+          return d.movieTitle is string && d.movieTitle.size() <= 200
+            && d.notes is string && d.notes.size() <= 300
+            && d.status in ['da_proporre', 'in_programma', 'visto'];
+        }
+
+        allow read: if isMember();
+
+        allow create: if isAdmin()
+          && request.resource.data.startDate is string
+          && request.resource.data.startDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+          && request.resource.data.proposerUid is string
+          && validWeekFields(request.resource.data);
+
+        // L'admin cambia tutto; un membro propone il film, scrive le note e aggiorna lo stato.
+        allow update: if (isAdmin() && validWeekFields(request.resource.data))
+          || (isMember()
+            && request.resource.data.diff(resource.data).affectedKeys()
+                 .hasOnly(['movieTitle', 'notes', 'status', 'updatedAt', 'updatedBy'])
+            && validWeekFields(request.resource.data));
+
+        allow delete: if isAdmin();
+      }
+
+      match /ratings/{ratingId} {
+        function weekOf(weekId) {
+          return get(/databases/$(database)/documents/rooms/$(roomId)/weeks/$(weekId)).data;
+        }
+
+        allow read: if isMember();
+
+        // Un voto per persona per film (l'id del documento è weekId_uid). Si vota solo il proprio
+        // voto, tranne l'admin che può votare per conto di un membro. Si vota solo un film "visto".
+        allow create, update: if isMember()
+          && ratingId == request.resource.data.weekId + '_' + request.resource.data.uid
+          && (request.resource.data.uid == request.auth.uid || isAdmin())
+          && request.resource.data.uid in room().members
+          && request.resource.data.score is number
+          && request.resource.data.score >= 1 && request.resource.data.score <= 10
+          && request.resource.data.comment is string && request.resource.data.comment.size() <= 280
+          && weekOf(request.resource.data.weekId).status == 'visto';
+
+        allow delete: if isAdmin() || (isMember() && resource.data.uid == request.auth.uid);
+      }
+    }
+  }
+}
