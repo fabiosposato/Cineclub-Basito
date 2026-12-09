@@ -1,14 +1,23 @@
 rules_version = '2';
 
-// Regole del Cineclub. Vanno incollate in Firebase Console > Firestore Database > Regole
-// (oppure pubblicate con `firebase deploy --only firestore:rules`).
+// Regole del Cineclub. Si pubblicano con `firebase deploy --only firestore:rules`
+// (oppure incollandole in Firebase Console > Firestore Database > Regole).
 //
 // Struttura dati:
-//   rooms/{roomId}                      clubName, members [uid in ordine di rotazione], admins [uid]
-//   rooms/{roomId}/profiles/{uid}       name, inviteCode, joinedAt
-//   rooms/{roomId}/invites/{code}       createdBy, createdAt, expiresAt, revoked
-//   rooms/{roomId}/weeks/{weekId}       startDate (AAAA-MM-GG), proposerUid, movieTitle, notes, status
+//   users/{uid}                         name (username), nameKey (username minuscolo)
+//   usernames/{nameKey}                 uid: tiene gli username unici
+//   rooms/{roomId}                      clubName, members [uid in ordine di rotazione], admins [uid dei subadmin]
+//   rooms/{roomId}/profiles/{uid}       inviteCode, joinedAt (prova d'ingresso con l'invito; "name" solo nei vecchi profili)
+//   rooms/{roomId}/invites/{code}       createdBy, createdAt, expiresAt, revoked, roomName
+//   rooms/{roomId}/weeks/{weekId}       startDate (AAAA-MM-GG), proposerUid, movieTitle, eventDate, eventTime, notes, status
 //   rooms/{roomId}/ratings/{weekId_uid} weekId, uid, score (1..10), comment
+//
+// Ruoli:
+//   super admin  uno solo, riconosciuto dall'email verificata. Vede e gestisce tutte le stanze,
+//                crea ed elimina stanze, nomina i subadmin, cambia gli username di tutti.
+//   subadmin     uid in rooms/{roomId}.admins. Gestisce solo quella stanza: membri, turni, inviti,
+//                settimane, voti per conto di altri. Non nomina altri subadmin.
+//   membro       uid in rooms/{roomId}.members.
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -17,13 +26,63 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    // Deve coincidere con BOOTSTRAP_ADMIN_EMAIL in js/firebase-config.js.
-    function isBootstrapAdmin() {
-      return signedIn() && request.auth.token.email == 'admin@cineclub.local';
+    // Deve coincidere con SUPER_ADMIN_EMAIL in js/firebase-config.js.
+    // L'email deve essere verificata: chiunque può registrarsi con un'email non sua.
+    function isSuperAdmin() {
+      return signedIn()
+        && request.auth.token.email == 'mattifabi@gmail.com'
+        && request.auth.token.email_verified == true;
     }
 
-    function validName(name) {
+    // Username: 1..24 caratteri, niente "/" né spazi all'inizio o alla fine.
+    function validUsername(name) {
+      return name is string && name.size() >= 1 && name.size() <= 24
+        && name.matches('^[^/\\s]([^/]*[^/\\s])?$');
+    }
+
+    function validClubName(name) {
       return name is string && name.size() >= 1 && name.size() <= 40;
+    }
+
+    function userPath(userId) {
+      return /databases/$(database)/documents/users/$(userId);
+    }
+
+    function usernamePath(key) {
+      return /databases/$(database)/documents/usernames/$(key);
+    }
+
+    match /users/{userId} {
+      allow get: if signedIn();
+      allow list: if isSuperAdmin();
+
+      // Il proprio profilo, o quello di chiunque per il super admin. Nella stessa scrittura
+      // deve esistere usernames/{nome minuscolo} che punta a questo utente: così due persone
+      // non possono avere lo stesso username.
+      allow create, update: if ((signedIn() && request.auth.uid == userId) || isSuperAdmin())
+        && request.resource.data.keys().hasOnly(['name', 'nameKey', 'updatedAt'])
+        && validUsername(request.resource.data.name)
+        && request.resource.data.nameKey == request.resource.data.name.lower()
+        && getAfter(usernamePath(request.resource.data.nameKey)).data.uid == userId;
+
+      allow delete: if false;
+    }
+
+    match /usernames/{key} {
+      // Leggibile anche prima del login: serve a dire "username già in uso" mentre ti registri.
+      allow get: if true;
+      allow list: if isSuperAdmin();
+
+      allow create: if ((signedIn() && request.resource.data.uid == request.auth.uid) || isSuperAdmin())
+        && request.resource.data.keys().hasOnly(['uid'])
+        && getAfter(userPath(request.resource.data.uid)).data.nameKey == key;
+
+      // Un nome si libera solo quando il suo proprietario ne ha preso un altro.
+      allow delete: if ((signedIn() && resource.data.uid == request.auth.uid) || isSuperAdmin())
+        && (!existsAfter(userPath(resource.data.uid))
+          || getAfter(userPath(resource.data.uid)).data.nameKey != key);
+
+      allow update: if false;
     }
 
     match /rooms/{roomId} {
@@ -37,8 +96,15 @@ service cloud.firestore {
       function isMember() {
         return signedIn() && request.auth.uid in room().members;
       }
-      function isAdmin() {
+      function isRoomAdmin() {
         return signedIn() && request.auth.uid in room().admins;
+      }
+      // Chi gestisce la stanza: il super admin o un suo subadmin.
+      function canManage() {
+        return isSuperAdmin() || isRoomAdmin();
+      }
+      function canView() {
+        return isSuperAdmin() || isMember();
       }
       function invitePath(code) {
         return /databases/$(database)/documents/rooms/$(roomId)/invites/$(code);
@@ -52,6 +118,12 @@ service cloud.firestore {
       function profileAfterPath() {
         return /databases/$(database)/documents/rooms/$(roomId)/profiles/$(request.auth.uid);
       }
+      function validRoom(d) {
+        return validClubName(d.clubName)
+          && d.members is list
+          && d.admins is list
+          && d.members.hasAll(d.admins);
+      }
 
       // Un utente con un invito valido aggiunge solo sé stesso in fondo alla lista membri,
       // nella stessa scrittura in cui crea o aggiorna il proprio profilo con il codice invito.
@@ -64,78 +136,76 @@ service cloud.firestore {
           && validInvite(getAfter(profileAfterPath()).data.inviteCode);
       }
 
-      // isBootstrapAdmin va per primo: se il documento non esiste, room() fallisce.
-      allow get: if isBootstrapAdmin() || isMember();
-      allow list: if false;
+      // L'elenco "le mie stanze" è una query where('members', 'array-contains', uid).
+      allow get, list: if isSuperAdmin()
+        || (signedIn() && request.auth.uid in resource.data.members);
 
-      allow create: if isBootstrapAdmin()
-        && validName(request.resource.data.clubName)
-        && request.resource.data.admins == [request.auth.uid]
-        && request.resource.data.members == [request.auth.uid];
+      allow create: if isSuperAdmin() && validRoom(request.resource.data);
 
-      allow update: if (isAdmin()
-          && validName(request.resource.data.clubName)
-          && request.resource.data.members is list
-          && request.resource.data.admins is list
-          && request.resource.data.admins.size() > 0
-          && request.resource.data.members.hasAll(request.resource.data.admins))
+      // Il subadmin cambia nome e membri (ordine, chi togliere) ma non la lista dei subadmin.
+      allow update: if (isSuperAdmin() && validRoom(request.resource.data))
+        || (isRoomAdmin()
+          && validRoom(request.resource.data)
+          && request.resource.data.admins == resource.data.admins
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['clubName', 'members']))
         || isJoining();
 
-      allow delete: if false;
+      allow delete: if isSuperAdmin();
 
       match /profiles/{uid} {
-        allow read: if isMember() || (signedIn() && request.auth.uid == uid);
+        allow read: if canView() || (signedIn() && request.auth.uid == uid);
 
         allow create: if signedIn() && request.auth.uid == uid
-          && validName(request.resource.data.name)
-          && (isBootstrapAdmin() || isMember() || validInvite(request.resource.data.inviteCode));
+          && (isSuperAdmin() || isMember() || validInvite(request.resource.data.inviteCode));
 
-        allow update: if (signedIn() && request.auth.uid == uid
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'inviteCode'])
-            && validName(request.resource.data.name))
-          || (isAdmin()
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name'])
-            && validName(request.resource.data.name));
+        // Si cambia solo il codice invito (rientro in una stanza). Il vecchio "name" resta com'è:
+        // ora il nome vero è lo username in users/{uid}.
+        allow update: if signedIn() && request.auth.uid == uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['inviteCode']);
 
-        allow delete: if false;
+        allow delete: if isSuperAdmin();
       }
 
       match /invites/{code} {
         // Chi ha il codice può verificarlo (serve a mostrare "link scaduto" prima di unirsi).
         allow get: if signedIn();
-        allow list: if isAdmin();
-        allow create: if isAdmin()
+        allow list: if canManage();
+        allow create: if canManage()
           && request.resource.data.revoked == false
           && request.resource.data.expiresAt is timestamp
           && request.resource.data.createdBy == request.auth.uid;
-        allow update: if isAdmin()
+        allow update: if canManage()
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['revoked']);
-        allow delete: if isAdmin();
+        allow delete: if canManage();
       }
 
       match /weeks/{weekId} {
+        // eventDate (AAAA-MM-GG) ed eventTime (HH:MM) possono mancare nelle settimane vecchie.
         function validWeekFields(d) {
           return d.movieTitle is string && d.movieTitle.size() <= 200
             && d.notes is string && d.notes.size() <= 300
-            && d.status in ['da_proporre', 'in_programma', 'visto'];
+            && d.status in ['da_proporre', 'in_programma', 'visto']
+            && (d.get('eventDate', '') == '' || d.get('eventDate', '').matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))
+            && (d.get('eventTime', '') == '' || d.get('eventTime', '').matches('^[0-9]{2}:[0-9]{2}$'));
         }
 
-        allow read: if isMember();
+        allow read: if canView();
 
-        allow create: if isAdmin()
+        allow create: if canManage()
           && request.resource.data.startDate is string
           && request.resource.data.startDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
           && request.resource.data.proposerUid is string
           && validWeekFields(request.resource.data);
 
-        // L'admin cambia tutto; un membro propone il film, scrive le note e aggiorna lo stato.
-        allow update: if (isAdmin() && validWeekFields(request.resource.data))
+        // Chi gestisce cambia tutto; un membro propone il film, sceglie giorno e ora, scrive le note
+        // e aggiorna lo stato.
+        allow update: if (canManage() && validWeekFields(request.resource.data))
           || (isMember()
             && request.resource.data.diff(resource.data).affectedKeys()
-                 .hasOnly(['movieTitle', 'notes', 'status', 'updatedAt', 'updatedBy'])
+                 .hasOnly(['movieTitle', 'eventDate', 'eventTime', 'notes', 'status', 'updatedAt', 'updatedBy'])
             && validWeekFields(request.resource.data));
 
-        allow delete: if isAdmin();
+        allow delete: if canManage();
       }
 
       match /ratings/{ratingId} {
@@ -143,20 +213,21 @@ service cloud.firestore {
           return get(/databases/$(database)/documents/rooms/$(roomId)/weeks/$(weekId)).data;
         }
 
-        allow read: if isMember();
+        allow read: if canView();
 
         // Un voto per persona per film (l'id del documento è weekId_uid). Si vota solo il proprio
-        // voto, tranne l'admin che può votare per conto di un membro. Si vota solo un film "visto".
-        allow create, update: if isMember()
+        // voto, tranne chi gestisce la stanza che può votare per conto di un membro.
+        // Si vota solo un film "visto".
+        allow create, update: if canView()
           && ratingId == request.resource.data.weekId + '_' + request.resource.data.uid
-          && (request.resource.data.uid == request.auth.uid || isAdmin())
+          && (request.resource.data.uid == request.auth.uid || canManage())
           && request.resource.data.uid in room().members
           && request.resource.data.score is number
           && request.resource.data.score >= 1 && request.resource.data.score <= 10
           && request.resource.data.comment is string && request.resource.data.comment.size() <= 280
           && weekOf(request.resource.data.weekId).status == 'visto';
 
-        allow delete: if isAdmin() || (isMember() && resource.data.uid == request.auth.uid);
+        allow delete: if canManage() || (isMember() && resource.data.uid == request.auth.uid);
       }
     }
   }

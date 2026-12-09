@@ -13,9 +13,16 @@ export const firebaseConfig = {
     appId: "1:316060227199:web:ae7afcaf28bd373cf5514a"
 };
 
-// Identificativo del cineclub su Firestore (documento rooms/{ROOM_ID}).
-export const ROOM_ID = "cineclub-basito";
+// Email del super admin: vede e gestisce tutte le stanze. Conta solo quando è verificata.
+// Deve coincidere con quella scritta in firestore.rules (funzione isSuperAdmin).
+export const SUPER_ADMIN_EMAIL = "mattifabi@gmail.com";
 
-// Email dell'account Firebase che crea il cineclub al primo avvio e ne diventa admin.
-// Deve coincidere con quella scritta in firestore.rules (funzione isBootstrapAdmin).
-export const BOOTSTRAP_ADMIN_EMAIL = "admin@cineclub.local";
+// La prima stanza, creata quando l'app aveva un cineclub solo. Serve ai vecchi link d'invito
+// (#invito=CODICE, senza stanza) e a recuperare i nomi scelti prima degli username unici.
+export const LEGACY_ROOM_ID = "cineclub-basito";
+
+// Solo per le prove in locale: aprendo l'app con ?emulatori nell'indirizzo si collega agli
+// emulatori Firebase sul proprio computer invece che al progetto vero.
+export const EMULATORS = new URLSearchParams(location.search).has("emulatori")
+    ? { auth: "http://127.0.0.1:9099", firestoreHost: "127.0.0.1", firestorePort: 8080 }
+    : null;
