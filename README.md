@@ -208,8 +208,8 @@ Configurazione del Worker (nomi esatti, pannello Cloudflare):
 | Text | `ALLOWED_ORIGINS` | `https://fabiosposato.github.io,http://localhost:8000` |
 
 Endpoint: `GET /` (prova, senza accesso), `GET /search?q=` (massimo 8 film), `GET /movie/:id` (dettagli),
-`GET /recommendations?ids=1,2,3` (massimo 5 id: i consigliati di TMDB per quei film, senza i film della stessa
-saga; prima quelli consigliati da più film, poi a turno da ciascun film; massimo 20). Gli errori sono JSON `{ "error": codice }`. La guida passo per passo è in
+`GET /recommendations?ids=1,2,3` (massimo 5 id: i consigliati di TMDB per quei film; prima quelli consigliati
+da più film, poi a turno da ciascun film, senza guardare i voti; massimo 20). Gli errori sono JSON `{ "error": codice }`. La guida passo per passo è in
 [`worker/GUIDA-CLOUDFLARE.md`](worker/GUIDA-CLOUDFLARE.md). Quando `worker/index.js` cambia, va incollato di nuovo
 nell'editor di Cloudflare.
 

@@ -7,15 +7,15 @@ L'ultimo giro di lavoro è sul branch `consigli-migliori`; più sotto ci sono i 
 
 ## Consigli "Per te" più vari
 
-Provando con *Dune* e *Il Signore degli Anelli*, i consigli erano gli altri due film del Signore degli Anelli e
-Harry Potter: TMDB consiglia per primi i sequel, e l'ordine per voto lasciava vincere un film solo.
+Provando con *Dune* e *Il Signore degli Anelli*, i consigli erano tutti legati al Signore degli Anelli: l'ordine
+per voto lasciava vincere i consigli molto votati di un film solo.
 
-- **Niente film della stessa saga** dei tuoi film (le "collezioni" di TMDB): niente sequel e prequel.
-- **Un po' da ciascun film:** prima i film che vanno bene per più tuoi film insieme, poi a turno i migliori consigli
-  di ognuno, nell'ordine di TMDB.
+- **Niente più voti nell'ordine:** contano i film che hai guardato. Prima i film che vanno bene per più tuoi film
+  insieme, poi a turno un consiglio da ciascun tuo film (dal più recente), nell'ordine di TMDB.
+- **I film della stessa saga restano:** se hai visto il primo, gli altri sono un consiglio sensato.
 - I consigli salvati sul telefono con il metodo vecchio vengono ignorati: i nuovi arrivano subito.
 - Va aggiornato il Worker su Cloudflare (incollare il nuovo `worker/index.js`). Le regole Firestore non cambiano.
-- Provata con 37 test del Worker (2 nuovi: saga esclusa, consigli alternati). Non provata con TMDB vero.
+- Provata con 37 test del Worker (2 nuovi: saga che resta, consigli alternati senza voti). Non provata con TMDB vero.
 
 ---
 

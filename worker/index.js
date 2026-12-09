@@ -15,8 +15,7 @@
 //   GET /                pubblico: dice solo che il servizio risponde (per la prova dal browser)
 //   GET /search?q=       cerca film su TMDB (massimo 8)
 //   GET /movie/:id       dettagli di un film
-//   GET /recommendations?ids=1,2,3   film consigliati da TMDB per quei film (massimo 5 id), uniti,
-//                                    senza i film della stessa saga
+//   GET /recommendations?ids=1,2,3   film consigliati da TMDB per quei film (massimo 5 id), uniti
 //
 // Ogni richiesta (tranne GET /) porta "Authorization: Bearer <ID token Firebase>".
 // Errori: JSON { "error": codice } con lo stato HTTP giusto.
@@ -391,27 +390,10 @@ function recommendationsFor(id, request, env, ctx) {
     });
 }
 
-// Gli altri film della stessa saga (collezione TMDB) di un film, in cache 24 ore. Se il film non fa
-// parte di una saga, o TMDB non risponde, nessuno.
-async function sagaOf(id, request, env, ctx) {
-    try {
-        return await cached(request, ctx, `/__cache/saga/${id}`, DETAILS_TTL, async () => {
-            const movie = await tmdb(env, `/movie/${id}`);
-            const collectionId = movie.belongs_to_collection?.id;
-            if (!Number.isInteger(collectionId)) return [];
-            const collection = await tmdb(env, `/collection/${collectionId}`);
-            return (collection.parts || []).map((p) => p.id).filter(Number.isInteger);
-        });
-    } catch {
-        return [];
-    }
-}
-
-// Unisce i consigliati di TMDB per i film dell'utente. Toglie i film di partenza, quelli della stessa
-// saga (i sequel non sono consigli utili) e quelli senza copertina. Ordine: prima i film consigliati da
-// più film dell'utente; poi, a turno, i migliori di ciascun film nell'ordine di TMDB, così un film con
-// tanti consigli molto votati non si prende tutti i posti. Massimo 20; le esclusioni della stanza le
-// fa il sito.
+// Unisce i consigliati di TMDB per i film dell'utente (togliendo i film di partenza e quelli senza
+// copertina). L'ordine dipende da cosa l'utente ha guardato, non dai voti: prima i film consigliati da
+// più film dell'utente, poi a turno un consiglio da ciascun film, dal più recente, nell'ordine di
+// TMDB. Così nessun film si prende tutti i posti. Massimo 20; le esclusioni della stanza le fa il sito.
 async function recommendations(url, request, env, ctx, cors) {
     const raw = (url.searchParams.get("ids") || "").split(",").map((s) => s.trim()).filter(Boolean);
     if (raw.length === 0 || raw.length > MAX_REC_SOURCES || raw.some((s) => !/^\d{1,10}$/.test(s))) {
@@ -420,9 +402,8 @@ async function recommendations(url, request, env, ctx, cors) {
     const ids = [...new Set(raw.map(Number))];
     if (ids.some((id) => id < 1 || id > 2147483647)) throw new HttpError(400, "bad_request");
 
-    const [genres, sagas, ...results] = await Promise.all([
+    const [genres, ...results] = await Promise.all([
         genreNames(request, env, ctx),
-        Promise.all(ids.map((id) => sagaOf(id, request, env, ctx))),
         ...ids.map((id) => recommendationsFor(id, request, env, ctx).then(
             (list) => ({ ok: true, list }),
             (err) => ({ ok: false, err })
@@ -434,7 +415,7 @@ async function recommendations(url, request, env, ctx, cors) {
         throw err instanceof HttpError ? err : new HttpError(502, "upstream");
     }
 
-    const skip = new Set([...ids, ...sagas.flat()]);
+    const skip = new Set(ids);
     const merged = new Map();
     const perSource = results.map((r, i) => {
         if (!r.ok) return [];
@@ -453,7 +434,7 @@ async function recommendations(url, request, env, ctx, cors) {
     // Prima i consigliati da più film, poi a turno da ciascun film.
     const ordered = [...merged.values()]
         .filter((m) => m.because.length > 1)
-        .sort((a, b) => (b.because.length - a.because.length) || (a.bestRank - b.bestRank) || (b.voteAverage - a.voteAverage));
+        .sort((a, b) => (b.because.length - a.because.length) || (a.bestRank - b.bestRank));
     const used = new Set(ordered.map((m) => m.id));
     const cursors = perSource.map(() => 0);
     let added = true;
