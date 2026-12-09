@@ -27,6 +27,8 @@ statico e gira su GitHub Pages: https://fabiosposato.github.io/Cineclub-Basito/
   quando hai proposto almeno 2 film scelti dalla ricerca, segnati *Visto ✓*, di settimane già passate. I consigli
   vengono dalle raccomandazioni di TMDB per i tuoi ultimi 5 film e non mostrano mai un film già presente in una
   settimana della stanza (di chiunque e in qualsiasi stato). Un tocco apre la scheda film.
+  Nel blocco **Cerca con una descrizione** si scrive che film si ha voglia di vedere: un'IA lo trasforma in generi,
+  parole chiave e periodo, e TMDB trova 3 film. Al massimo 3 richieste al giorno per persona, in tutte le stanze.
 - **Voti.** Quando il film è segnato *Visto ✓* ognuno dà il suo voto da 1 a 10 (anche mezzi punti) con un commento
   facoltativo. Il voto si può cambiare o rimuovere. Un voto per persona per film.
 - **Classifica.** Media voti per film, podio, miglior curatore (media dei film proposti) e qualche statistica
@@ -206,10 +208,15 @@ Configurazione del Worker (nomi esatti, pannello Cloudflare):
 | Secret | `TMDB_READ_TOKEN` | Read Access Token di TMDB |
 | Text | `FIREBASE_PROJECT_ID` | `cineclub-basito` |
 | Text | `ALLOWED_ORIGINS` | `https://fabiosposato.github.io,http://localhost:8000` |
+| Text | `AI_MODEL` | modello Workers AI scelto con [`worker/prove-ia.md`](worker/prove-ia.md) |
+| Text | `DAILY_AI_LIMIT` | `3` |
+| Binding Workers AI | `AI` | |
+| Binding KV | `QUOTA` | namespace `cineclub-quota` (contatori giornalieri) |
 
 Endpoint: `GET /` (prova, senza accesso), `GET /search?q=` (massimo 8 film), `GET /movie/:id` (dettagli),
 `GET /recommendations?ids=1,2,3` (massimo 5 id: i consigliati di TMDB per quei film; prima quelli consigliati
-da più film, poi a turno da ciascun film, senza guardare i voti; massimo 20). Gli errori sono JSON `{ "error": codice }`. La guida passo per passo è in
+da più film, poi a turno da ciascun film, senza guardare i voti; massimo 20), `POST /suggest` (descrizione in
+testo → IA → TMDB → 3 film; conta nel limite di 3 al giorno). Gli errori sono JSON `{ "error": codice }`. La guida passo per passo è in
 [`worker/GUIDA-CLOUDFLARE.md`](worker/GUIDA-CLOUDFLARE.md). Quando `worker/index.js` cambia, va incollato di nuovo
 nell'editor di Cloudflare.
 
@@ -217,6 +224,12 @@ Dati in italiano (`language=it-IT`), senza contenuti per adulti. L'attribuzione 
 impostazioni della stanza (ingranaggio). I dettagli dei film e i consigli restano sul telefono per 24 ore (i consigli
 per stanza e per utente), le copertine nella cache del service worker (al massimo 150). I consigli non si salvano su
 Firestore.
+
+Consigli con descrizione: all'IA arriva solo il testo scritto dall'utente (mai nomi, email o identificativi).
+L'IA restituisce generi, parole chiave e periodo; il Worker li controlla con uno schema rigido e cerca i film con
+`/discover/movie` di TMDB, allentando i filtri (prima le parole chiave, poi gli anni) se restano meno di 3 film. Il
+motivo di ogni consiglio ("Thriller, parola chiave noir, voto 7,4") si costruisce senza IA. Il limite giornaliero
+si conta in KV con la chiave `ai:<uid>:<giorno UTC>`; se l'IA o TMDB falliscono, il consiglio viene restituito.
 
 ---
 
@@ -261,7 +274,7 @@ tailwindcss -i css/input.css -o css/app.css --minify
 
 ### Pubblicare una nuova versione
 1. Se hai cambiato classi, rigenera `css/app.css`.
-2. In `sw.js` aumenta `VERSION` (per esempio da `cineclub-v7` a `cineclub-v8`): così telefoni e browser scaricano i
+2. In `sw.js` aumenta `VERSION` (per esempio da `cineclub-v8` a `cineclub-v9`): così telefoni e browser scaricano i
    file nuovi invece di tenere quelli in cache.
 3. Se hai cambiato `firestore.rules`, ripubblicale (vedi sopra). Se app e regole cambiano insieme, pubblica le regole
    nello stesso momento in cui pubblichi l'app.

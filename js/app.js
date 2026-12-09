@@ -36,7 +36,7 @@ import {
     Timestamp
 } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 import { firebaseConfig, SUPER_ADMIN_EMAIL, LEGACY_ROOM_ID, EMULATORS } from "./firebase-config.js";
-import { initConsigliami, renderConsigliami, consigliamiActions } from "./consigliami.js";
+import { initConsigliami, renderConsigliami, renderSuggestBox, clearSuggestResults, consigliamiActions } from "./consigliami.js";
 import { initTmdb, tmdbActions, setMovieField, readMovieField, movieFieldReady, weekMovieHtml, thumbHtml } from "./tmdb.js";
 
 // ---------------------------------------------------------------------------
@@ -810,6 +810,7 @@ async function joinWithInvite(invite) {
 
 function selectRoom(roomId) {
     if (roomId === state.roomId) return;
+    clearSuggestResults();
     stopRoomListeners();
     state.roomId = roomId;
     state.weeks = [];
@@ -1249,6 +1250,7 @@ function renderLeaderboard() {
 }
 
 function switchTab(tab) {
+    if (state.activeTab === "consigliami" && tab !== "consigliami") clearSuggestResults();
     state.activeTab = tab;
     ["calendar", "voting", "leaderboard", "consigliami"].forEach((t) => {
         $(`view-${t}`).hidden = t !== tab;
@@ -1256,7 +1258,10 @@ function switchTab(tab) {
         if (t === tab) btn.setAttribute("aria-current", "page");
         else btn.removeAttribute("aria-current");
     });
-    if (tab === "consigliami" && room()) renderConsigliami();
+    if (tab === "consigliami" && room()) {
+        renderConsigliami();
+        renderSuggestBox();
+    }
     window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
