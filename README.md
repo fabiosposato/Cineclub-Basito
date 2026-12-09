@@ -208,8 +208,8 @@ Configurazione del Worker (nomi esatti, pannello Cloudflare):
 | Text | `ALLOWED_ORIGINS` | `https://fabiosposato.github.io,http://localhost:8000` |
 
 Endpoint: `GET /` (prova, senza accesso), `GET /search?q=` (massimo 8 film), `GET /movie/:id` (dettagli),
-`GET /recommendations?ids=1,2,3` (massimo 5 id: i consigliati di TMDB per quei film, uniti e ordinati per quanti
-film li consigliano, poi per voto; massimo 20). Gli errori sono JSON `{ "error": codice }`. La guida passo per passo è in
+`GET /recommendations?ids=1,2,3` (massimo 5 id: i consigliati di TMDB per quei film, senza i film della stessa
+saga; prima quelli consigliati da più film, poi a turno da ciascun film; massimo 20). Gli errori sono JSON `{ "error": codice }`. La guida passo per passo è in
 [`worker/GUIDA-CLOUDFLARE.md`](worker/GUIDA-CLOUDFLARE.md). Quando `worker/index.js` cambia, va incollato di nuovo
 nell'editor di Cloudflare.
 
@@ -261,7 +261,7 @@ tailwindcss -i css/input.css -o css/app.css --minify
 
 ### Pubblicare una nuova versione
 1. Se hai cambiato classi, rigenera `css/app.css`.
-2. In `sw.js` aumenta `VERSION` (per esempio da `cineclub-v5` a `cineclub-v6`): così telefoni e browser scaricano i
+2. In `sw.js` aumenta `VERSION` (per esempio da `cineclub-v7` a `cineclub-v8`): così telefoni e browser scaricano i
    file nuovi invece di tenere quelli in cache.
 3. Se hai cambiato `firestore.rules`, ripubblicale (vedi sopra). Se app e regole cambiano insieme, pubblica le regole
    nello stesso momento in cui pubblichi l'app.

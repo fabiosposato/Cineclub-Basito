@@ -420,7 +420,7 @@ test("/recommendations: un film in errore non blocca gli altri; tutti in errore:
     tmdbRoutes["/3/movie/2/recommendations"] = () => jsonResponse({}, 500);
     const partial = await call("/recommendations?ids=1,2", { token: await signToken() });
     assert.equal(partial.status, 200);
-    assert.deepEqual(partial.body.items.map((i) => i.tmdbId), [11, 10]);
+    assert.deepEqual(partial.body.items.map((i) => i.tmdbId), [10, 11], "nell'ordine di TMDB");
 
     cacheStore.clear();
     tmdbRoutes["/3/movie/1/recommendations"] = () => jsonResponse({}, 500);
@@ -444,4 +444,24 @@ test("/recommendations: senza elenco dei generi funziona lo stesso; seconda volt
 
 test("/recommendations senza token: 401", async () => {
     assert.equal((await call("/recommendations?ids=1")).status, 401);
+});
+
+test("/recommendations: niente film della stessa saga dei film di partenza", async () => {
+    tmdbRoutes["/3/genre/movie/list"] = { genres: [] };
+    tmdbRoutes["/3/movie/120"] = { id: 120, belongs_to_collection: { id: 119 } };          // La Compagnia dell'Anello
+    tmdbRoutes["/3/collection/119"] = { parts: [{ id: 120 }, { id: 121 }, { id: 122 }] };
+    tmdbRoutes["/3/movie/120/recommendations"] = { results: [rec(121), rec(122), rec(671), rec(672)] };
+    const { body } = await call("/recommendations?ids=120", { token: await signToken() });
+    assert.deepEqual(body.items.map((i) => i.tmdbId), [671, 672]);
+});
+
+test("/recommendations: i consigli arrivano a turno da ciascun film, non solo dal più votato", async () => {
+    tmdbRoutes["/3/genre/movie/list"] = { genres: [] };
+    // Dune (438631) ha consigli poco votati, Il Signore degli Anelli (120) molto votati.
+    tmdbRoutes["/3/movie/438631/recommendations"] = { results: [rec(1001, { vote_average: 6 }), rec(1002, { vote_average: 6 }), rec(500, { vote_average: 7 })] };
+    tmdbRoutes["/3/movie/120/recommendations"] = { results: [rec(2001, { vote_average: 9 }), rec(2002, { vote_average: 9 }), rec(500, { vote_average: 7 })] };
+    const { body } = await call("/recommendations?ids=438631,120", { token: await signToken() });
+    const ids = body.items.map((i) => i.tmdbId);
+    assert.deepEqual(ids, [500, 1001, 2001, 1002, 2002], "prima quello in comune, poi alternati");
+    assert.deepEqual(body.items[0].because, [438631, 120]);
 });
