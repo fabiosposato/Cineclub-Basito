@@ -390,8 +390,10 @@ function recommendationsFor(id, request, env, ctx) {
     });
 }
 
-// Per ogni film i consigliati di TMDB, uniti: prima quelli consigliati da più film dell'utente, poi
-// per voto e numero di voti. Massimo 20 candidati; le esclusioni le fa il sito, che conosce la stanza.
+// Unisce i consigliati di TMDB per i film dell'utente (togliendo i film di partenza e quelli senza
+// copertina). L'ordine dipende da cosa l'utente ha guardato, non dai voti: prima i film consigliati da
+// più film dell'utente, poi a turno un consiglio da ciascun film, dal più recente, nell'ordine di
+// TMDB. Così nessun film si prende tutti i posti. Massimo 20; le esclusioni della stanza le fa il sito.
 async function recommendations(url, request, env, ctx, cors) {
     const raw = (url.searchParams.get("ids") || "").split(",").map((s) => s.trim()).filter(Boolean);
     if (raw.length === 0 || raw.length > MAX_REC_SOURCES || raw.some((s) => !/^\d{1,10}$/.test(s))) {
@@ -413,22 +415,42 @@ async function recommendations(url, request, env, ctx, cors) {
         throw err instanceof HttpError ? err : new HttpError(502, "upstream");
     }
 
-    const sources = new Set(ids);
+    const skip = new Set(ids);
     const merged = new Map();
-    results.forEach((r, i) => {
-        if (!r.ok) return;
-        for (const m of r.list) {
-            if (sources.has(m.id) || !m.posterPath) continue;
-            const entry = merged.get(m.id) || { ...m, because: [] };
+    const perSource = results.map((r, i) => {
+        if (!r.ok) return [];
+        const list = [];
+        r.list.forEach((m, rank) => {
+            if (skip.has(m.id) || !m.posterPath) return;
+            const entry = merged.get(m.id) || { ...m, because: [], bestRank: rank };
             if (!entry.because.includes(ids[i])) entry.because.push(ids[i]);
+            entry.bestRank = Math.min(entry.bestRank, rank);
             merged.set(m.id, entry);
-        }
+            list.push(entry);
+        });
+        return list;
     });
 
-    const items = [...merged.values()]
-        .sort((a, b) => (b.because.length - a.because.length)
-            || (b.voteAverage - a.voteAverage)
-            || (b.voteCount - a.voteCount))
+    // Prima i consigliati da più film, poi a turno da ciascun film.
+    const ordered = [...merged.values()]
+        .filter((m) => m.because.length > 1)
+        .sort((a, b) => (b.because.length - a.because.length) || (a.bestRank - b.bestRank));
+    const used = new Set(ordered.map((m) => m.id));
+    const cursors = perSource.map(() => 0);
+    let added = true;
+    while (added && ordered.length < MAX_REC_RESULTS) {
+        added = false;
+        perSource.forEach((list, i) => {
+            while (cursors[i] < list.length && used.has(list[cursors[i]].id)) cursors[i]++;
+            if (cursors[i] < list.length && ordered.length < MAX_REC_RESULTS) {
+                ordered.push(list[cursors[i]]);
+                used.add(list[cursors[i]].id);
+                added = true;
+            }
+        });
+    }
+
+    const items = ordered
         .slice(0, MAX_REC_RESULTS)
         .map((m) => ({
             tmdbId: m.id,

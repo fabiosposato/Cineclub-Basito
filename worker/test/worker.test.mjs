@@ -384,7 +384,7 @@ function setupRecs() {
     tmdbRoutes["/3/movie/3/recommendations"] = { results: [rec(10), rec(11, { vote_average: 8 })] };
 }
 
-test("/recommendations: unisce, ordina per film in comune poi voto, toglie sorgenti, adulti e senza copertina", async () => {
+test("/recommendations: unisce, prima i film in comune, toglie sorgenti, adulti e senza copertina", async () => {
     setupRecs();
     const { status, body } = await call("/recommendations?ids=1,2,3", { token: await signToken() });
     assert.equal(status, 200);
@@ -420,7 +420,7 @@ test("/recommendations: un film in errore non blocca gli altri; tutti in errore:
     tmdbRoutes["/3/movie/2/recommendations"] = () => jsonResponse({}, 500);
     const partial = await call("/recommendations?ids=1,2", { token: await signToken() });
     assert.equal(partial.status, 200);
-    assert.deepEqual(partial.body.items.map((i) => i.tmdbId), [11, 10]);
+    assert.deepEqual(partial.body.items.map((i) => i.tmdbId), [10, 11], "nell'ordine di TMDB");
 
     cacheStore.clear();
     tmdbRoutes["/3/movie/1/recommendations"] = () => jsonResponse({}, 500);
@@ -444,4 +444,22 @@ test("/recommendations: senza elenco dei generi funziona lo stesso; seconda volt
 
 test("/recommendations senza token: 401", async () => {
     assert.equal((await call("/recommendations?ids=1")).status, 401);
+});
+
+test("/recommendations: i film della stessa saga restano", async () => {
+    tmdbRoutes["/3/genre/movie/list"] = { genres: [] };
+    tmdbRoutes["/3/movie/120/recommendations"] = { results: [rec(121), rec(122), rec(671)] };
+    const { body } = await call("/recommendations?ids=120", { token: await signToken() });
+    assert.deepEqual(body.items.map((i) => i.tmdbId), [121, 122, 671]);
+});
+
+test("/recommendations: i consigli arrivano a turno da ciascun film, i voti non contano", async () => {
+    tmdbRoutes["/3/genre/movie/list"] = { genres: [] };
+    // Dune (438631) ha consigli poco votati, Il Signore degli Anelli (120) molto votati.
+    tmdbRoutes["/3/movie/438631/recommendations"] = { results: [rec(1001, { vote_average: 6 }), rec(1002, { vote_average: 6 }), rec(500, { vote_average: 7 })] };
+    tmdbRoutes["/3/movie/120/recommendations"] = { results: [rec(2001, { vote_average: 9 }), rec(2002, { vote_average: 9 }), rec(500, { vote_average: 7 })] };
+    const { body } = await call("/recommendations?ids=438631,120", { token: await signToken() });
+    const ids = body.items.map((i) => i.tmdbId);
+    assert.deepEqual(ids, [500, 1001, 2001, 1002, 2002], "prima quello in comune, poi alternati");
+    assert.deepEqual(body.items[0].because, [438631, 120]);
 });

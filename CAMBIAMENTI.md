@@ -1,7 +1,21 @@
 # Cineclub: cosa è cambiato
 
 Ciao Fabio! Qui trovi cosa abbiamo aggiunto nell'app, perché, e cosa devi fare tu.
-L'ultimo giro di lavoro è sul branch `settimane-passate`; più sotto ci sono i giri precedenti.
+L'ultimo giro di lavoro è sul branch `consigli-migliori`; più sotto ci sono i giri precedenti.
+
+---
+
+## Consigli "Per te" più vari
+
+Provando con *Dune* e *Il Signore degli Anelli*, i consigli erano tutti legati al Signore degli Anelli: l'ordine
+per voto lasciava vincere i consigli molto votati di un film solo.
+
+- **Niente più voti nell'ordine:** contano i film che hai guardato. Prima i film che vanno bene per più tuoi film
+  insieme, poi a turno un consiglio da ciascun tuo film (dal più recente), nell'ordine di TMDB.
+- **I film della stessa saga restano:** se hai visto il primo, gli altri sono un consiglio sensato.
+- I consigli salvati sul telefono con il metodo vecchio vengono ignorati: i nuovi arrivano subito.
+- Va aggiornato il Worker su Cloudflare (incollare il nuovo `worker/index.js`). Le regole Firestore non cambiano.
+- Provata con 37 test del Worker (2 nuovi: saga che resta, consigli alternati senza voti). Non provata con TMDB vero.
 
 ---
 

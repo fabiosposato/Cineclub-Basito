@@ -6,7 +6,8 @@
 import { api, errorMessage, escapeHtml, posterHtml, metaChips, cleanGenres, openMovieSheet, searchEnabled } from "./tmdb.js";
 import { MIN_UNLOCK, SHOWN, unlockingWeeks, sourceIds, pickRecommendations, becauseText } from "./consigli-logica.js";
 
-const CACHE_PREFIX = "cineclub_consigli_";
+// Il numero cambia quando cambia il modo di scegliere i consigli: le copie vecchie si ignorano.
+const CACHE_PREFIX = "cineclub_consigli2_";
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 
 let ctx = {
