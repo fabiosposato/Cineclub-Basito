@@ -1,7 +1,19 @@
 # Cineclub: cosa è cambiato
 
 Ciao Fabio! Qui trovi cosa abbiamo aggiunto nell'app, perché, e cosa devi fare tu.
-L'ultimo giro di lavoro è sul branch `consigliami-automatici`; più sotto ci sono i giri precedenti.
+L'ultimo giro di lavoro è sul branch `settimane-passate`; più sotto ci sono i giri precedenti.
+
+---
+
+## Settimane passate
+
+- Chi gestisce la stanza (subadmin e super admin) può aggiungere **settimane passate** dalle impostazioni della
+  stanza: **+ Aggiungi una settimana passata** crea la settimana prima della più vecchia, nell'Archivio. Si apre per
+  scegliere turno, film e stato, come le altre.
+- Serve a registrare serate già fatte e, per esempio, a sbloccare subito i consigli "Per te" (che contano solo le
+  settimane già passate).
+- Le regole Firestore non cambiano. Provata nel browser: date e turni giusti, settimana nell'Archivio, film scelto
+  dalla ricerca e *Visto ✓*, consigli che si sbloccano.
 
 ---
 

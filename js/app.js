@@ -1434,6 +1434,44 @@ async function appendWeeks(count) {
     }
 }
 
+// Una settimana prima della più vecchia (o, se il calendario parte da qui, quella scorsa): serve
+// a registrare serate già fatte. Il turno va alla persona che precede, nella rotazione, quella
+// della settimana successiva.
+async function addPastWeek() {
+    if (!canManage()) return;
+    const members = room().members;
+    if (!members.length) {
+        showToast("La stanza non ha ancora membri: invita qualcuno prima di creare i turni.");
+        return;
+    }
+    const first = sortedWeeks()[0];
+    const monday = currentMonday();
+    const base = first && first.startDate < monday ? first.startDate : monday;
+    const startDate = addDays(base, -7);
+    const nextIdx = first ? members.indexOf(first.proposerUid) : -1;
+    const proposerUid = nextIdx === -1 ? members[0] : members[(nextIdx - 1 + members.length) % members.length];
+    try {
+        await setDoc(doc(roomCol(state.roomId, "weeks")), {
+            startDate,
+            proposerUid,
+            movieTitle: "",
+            eventDate: "",
+            eventTime: "",
+            notes: "",
+            status: "da_proporre",
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+            updatedBy: uid()
+        });
+        state.archiveOpen = true;
+        closeModal("settings-modal");
+        showToast(`Aggiunta la settimana ${weekLabel(startDate)}: la trovi nell'Archivio`);
+    } catch (err) {
+        console.error(err);
+        showToast("Non sono riuscito ad aggiungere la settimana.");
+    }
+}
+
 function clearFutureWeeks() {
     if (!canManage()) return;
     const targets = state.weeks.filter(isOpenFutureWeek);
@@ -2054,6 +2092,7 @@ const actions = {
     "share-invite": (el) => shareInvite(el.dataset.code),
     "revoke-invite": (el) => revokeInvite(el.dataset.code),
     "clear-future-weeks": () => clearFutureWeeks(),
+    "add-past-week": () => addPastWeek(),
     ...tmdbActions,
     ...consigliamiActions
 };
