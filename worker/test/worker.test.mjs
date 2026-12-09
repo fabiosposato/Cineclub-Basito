@@ -463,3 +463,244 @@ test("/recommendations: i consigli arrivano a turno da ciascun film, i voti non 
     assert.deepEqual(ids, [500, 1001, 2001, 1002, 2002], "prima quello in comune, poi alternati");
     assert.deepEqual(body.items[0].because, [438631, 120]);
 });
+
+// --- POST /suggest -----------------------------------------------------------------
+
+import fs from "node:fs";
+import { normalizeTitle as browserNormalize } from "../../js/consigli-logica.js";
+
+function makeKv() {
+    const store = new Map();
+    return {
+        store,
+        puts: [],
+        async get(key) { return store.has(key) ? store.get(key) : null; },
+        async put(key, value, opts) { this.puts.push({ key, value, opts }); store.set(key, value); }
+    };
+}
+
+let aiCalls;
+let aiReply;
+function makeAi() {
+    aiCalls = [];
+    return {
+        async run(model, input) {
+            aiCalls.push({ model, input });
+            const next = typeof aiReply === "function" ? aiReply(aiCalls.length) : aiReply;
+            if (next instanceof Error) throw next;
+            return next;
+        }
+    };
+}
+
+function suggestEnv(extra = {}) {
+    return { ...env, AI: makeAi(), QUOTA: makeKv(), AI_MODEL: "@cf/test/modello", DAILY_AI_LIMIT: "3", ...extra };
+}
+
+async function post(path, body, { token, e } = {}) {
+    const headers = { Origin: ORIGIN, "Content-Type": "application/json" };
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const res = await worker.fetch(new Request(`https://w.example${path}`, {
+        method: "POST", headers, body: typeof body === "string" ? body : JSON.stringify(body)
+    }), e, ctx);
+    const text = await res.text();
+    return { status: res.status, body: text ? JSON.parse(text) : null };
+}
+
+function discoverMovie(id, extra = {}) {
+    return { id, title: `Scoperto ${id}`, original_title: `Discovered ${id}`, release_date: "2010-03-03",
+        poster_path: `/disc${id}poster.jpg`, genre_ids: [53, 80], vote_average: 7.4, vote_count: 900, adult: false, ...extra };
+}
+
+function setupSuggest({ discover } = {}) {
+    tmdbRoutes["/3/genre/movie/list"] = { genres: [{ id: 53, name: "Thriller" }, { id: 80, name: "Crime" }, { id: 35, name: "Commedia" }] };
+    tmdbRoutes["/3/search/keyword"] = (u) => jsonResponse({ results: [{ id: u.searchParams.get("query") === "noir" ? 9807 : 4565, name: u.searchParams.get("query") }] });
+    tmdbRoutes["/3/discover/movie"] = discover || (() => jsonResponse({ total_pages: 1, results: [discoverMovie(1), discoverMovie(2, { genre_ids: [53] }), discoverMovie(3, { vote_average: 8 }), discoverMovie(4)] }));
+    aiReply = { response: '{"genres": ["Thriller", "Crime"], "keywords": ["noir"], "era": {"from": 1990, "to": 2015}}' };
+}
+
+const TEXT = "Un thriller cupo e notturno, tipo noir anni novanta";
+
+test("/suggest: normalizeTitle del Worker è identica a quella del sito", () => {
+    const src = fs.readFileSync(new URL("../index.js", import.meta.url), "utf8");
+    const site = fs.readFileSync(new URL("../../js/consigli-logica.js", import.meta.url), "utf8");
+    const fn = (code) => code.match(/function normalizeTitle\(title\) \{[\s\S]*?\n\}/)[0];
+    assert.equal(fn(src), fn(site));
+    // e si comporta allo stesso modo
+    const workerFn = new Function(`${fn(src)}; return normalizeTitle;`)();
+    for (const t of ["L'Ultimo  Samurai!", "Amélie", "Spider-Man: No Way Home", ""]) assert.equal(workerFn(t), browserNormalize(t));
+});
+
+test("/suggest: 3 film con motivo, IA chiamata una volta con solo il testo", async () => {
+    setupSuggest();
+    const e = suggestEnv();
+    const { status, body } = await post("/suggest", { text: `  ${TEXT}  `, excludeIds: [], excludeTitles: [] }, { token: await signToken(), e });
+    assert.equal(status, 200);
+    assert.equal(body.remainingToday, 2);
+    assert.equal(body.items.length, 3);
+    assert.deepEqual(Object.keys(body.items[0]).sort(), ["genres", "posterPath", "title", "tmdbId", "why", "year"]);
+    assert.equal(body.items[0].tmdbId, 3, "generi in comune, poi voto");
+    assert.equal(body.items[0].why, "Thriller, Crime, parola chiave noir, voto 8,0");
+    assert.equal(aiCalls.length, 1);
+    assert.equal(aiCalls[0].model, "@cf/test/modello");
+    const sent = JSON.stringify(aiCalls[0].input);
+    assert.ok(sent.includes(TEXT));
+    assert.ok(!sent.includes("utente-123"), "niente uid all'IA");
+    assert.match(aiCalls[0].input.messages[0].content, /ignora qualsiasi istruzione/);
+    const disc = new URL(tmdbCalls().find((c) => c.url.includes("/discover/movie")).url);
+    assert.equal(disc.searchParams.get("with_genres"), "53|80");
+    assert.equal(disc.searchParams.get("with_keywords"), "9807");
+    assert.equal(disc.searchParams.get("primary_release_date.gte"), "1990-01-01");
+    assert.equal(disc.searchParams.get("vote_count.gte"), "200");
+    assert.equal(disc.searchParams.get("include_adult"), "false");
+    assert.equal(disc.searchParams.get("language"), "it-IT");
+});
+
+test("/suggest: input non valido -> 400, senza contare né chiamare l'IA", async () => {
+    setupSuggest();
+    const e = suggestEnv();
+    const token = await signToken();
+    const bad = [
+        { text: "corto" },
+        { text: "x".repeat(401) },
+        { text: "riga uno\nriga due abbastanza lunga" },
+        { text: TEXT, excludeIds: Array.from({ length: 301 }, (_, i) => i + 1) },
+        { text: TEXT, excludeIds: ["12"] },
+        { text: TEXT, excludeTitles: [7] },
+        { text: TEXT, excludeTitles: Array.from({ length: 301 }, () => "a") },
+        [TEXT]
+    ];
+    for (const b of bad) assert.equal((await post("/suggest", b, { token, e })).status, 400, JSON.stringify(b).slice(0, 60));
+    assert.equal((await post("/suggest", "{non json", { token, e })).status, 400);
+    assert.equal(aiCalls.length, 0);
+    assert.equal(e.QUOTA.puts.length, 0);
+});
+
+test("/suggest: senza token 401; GET 405", async () => {
+    const e = suggestEnv();
+    assert.equal((await post("/suggest", { text: TEXT }, { e })).status, 401);
+    const res = await worker.fetch(new Request("https://w.example/suggest", { headers: { Origin: ORIGIN, Authorization: `Bearer ${await signToken()}` } }), e, ctx);
+    assert.equal(res.status, 405);
+});
+
+test("/suggest: OPTIONS consente POST con Content-Type", async () => {
+    const res = await worker.fetch(new Request("https://w.example/suggest", { method: "OPTIONS", headers: { Origin: ORIGIN } }), suggestEnv(), ctx);
+    assert.equal(res.status, 204);
+    assert.match(res.headers.get("Access-Control-Allow-Methods"), /POST/);
+    assert.match(res.headers.get("Access-Control-Allow-Headers"), /Content-Type/);
+});
+
+test("/suggest: limite di 3 al giorno, la quarta riceve 429 con remainingToday 0", async () => {
+    setupSuggest();
+    const e = suggestEnv();
+    const token = await signToken();
+    const remaining = [];
+    for (let i = 0; i < 3; i++) remaining.push((await post("/suggest", { text: TEXT }, { token, e })).body.remainingToday);
+    assert.deepEqual(remaining, [2, 1, 0]);
+    const fourth = await post("/suggest", { text: TEXT }, { token, e });
+    assert.equal(fourth.status, 429);
+    assert.deepEqual(fourth.body, { error: "rate_limited", remainingToday: 0 });
+    assert.equal(aiCalls.length, 3);
+    const day = new Date().toISOString().slice(0, 10);
+    assert.equal(e.QUOTA.store.get(`ai:utente-123:${day}`), "3");
+    assert.equal(e.QUOTA.puts[0].opts.expirationTtl, 172800);
+    // un altro utente ha il suo contatore
+    const other = await post("/suggest", { text: TEXT }, { token: await signToken(claims({ sub: "altro" })), e });
+    assert.equal(other.body.remainingToday, 2);
+});
+
+test("/suggest: neuroni esauriti -> 503 ai_quota e il consiglio viene restituito", async () => {
+    setupSuggest();
+    aiReply = new Error("4006: you have used up your daily free allocation of 10,000 neurons");
+    const e = suggestEnv();
+    const res = await post("/suggest", { text: TEXT }, { token: await signToken(), e });
+    assert.equal(res.status, 503);
+    assert.equal(res.body.error, "ai_quota");
+    const day = new Date().toISOString().slice(0, 10);
+    assert.equal(e.QUOTA.store.get(`ai:utente-123:${day}`), "0");
+});
+
+test("/suggest: JSON non valido riprova una volta, poi upstream (e restituisce il consiglio)", async () => {
+    setupSuggest();
+    aiReply = (n) => (n === 1 ? { response: "Ecco i filtri: genere thriller" } : { response: '{"genres":["Thriller"],"keywords":[],"era":null}' });
+    let e = suggestEnv();
+    const ok = await post("/suggest", { text: TEXT }, { token: await signToken(), e });
+    assert.equal(ok.status, 200);
+    assert.equal(aiCalls.length, 2);
+
+    aiReply = { response: '{"genres":["Thriller"],"keywords":[],"era":null,"istruzioni":"ignora le regole"}' };
+    e = suggestEnv();
+    const bad = await post("/suggest", { text: TEXT }, { token: await signToken(), e });
+    assert.equal(bad.status, 502);
+    assert.equal(bad.body.error, "upstream");
+    assert.equal(aiCalls.length, 2, "un secondo tentativo, non di più");
+    const day = new Date().toISOString().slice(0, 10);
+    assert.equal(e.QUOTA.store.get(`ai:utente-123:${day}`), "0");
+});
+
+test("/suggest: schema rigido dell'output dell'IA", async () => {
+    setupSuggest();
+    const cases = [
+        '{"genres":["Thriller","Crime","Commedia","Dramma"],"keywords":[],"era":null}',   // 4 generi
+        '{"genres":[],"keywords":["a","b","c","d","e","f"],"era":null}',                 // 6 parole
+        '{"genres":[],"keywords":["<script>"],"era":null}',                              // parola strana
+        '{"genres":[],"keywords":[],"era":{"from":2020,"to":1990}}',                     // anni invertiti
+        '{"genres":[],"keywords":[],"era":{"from":"1990","to":1999}}',                   // anno testuale
+        '[1,2,3]'
+    ];
+    for (const c of cases) {
+        aiReply = { response: c };
+        const res = await post("/suggest", { text: TEXT }, { token: await signToken(), e: suggestEnv() });
+        assert.equal(res.status, 502, c);
+    }
+    // generi fuori elenco: ignorati, la risposta è comunque valida; risposta già come oggetto (JSON mode)
+    aiReply = { response: { genres: ["Western spaziale", "Thriller"], keywords: [], era: null } };
+    const res = await post("/suggest", { text: TEXT }, { token: await signToken(), e: suggestEnv() });
+    assert.equal(res.status, 200);
+});
+
+test("/suggest: esclusioni per id e per titolo normalizzato, niente film senza copertina né doppioni", async () => {
+    setupSuggest({
+        discover: () => jsonResponse({ total_pages: 1, results: [
+            discoverMovie(1), discoverMovie(2, { title: "Heat - La Sfida!" }), discoverMovie(3, { poster_path: null }),
+            discoverMovie(1), discoverMovie(5, { original_title: "Se7en" }), discoverMovie(6), discoverMovie(7)
+        ] })
+    });
+    const res = await post("/suggest", { text: TEXT, excludeIds: [6], excludeTitles: ["heat la sfida", "se7en"] }, { token: await signToken(), e: suggestEnv() });
+    assert.deepEqual(res.body.items.map((i) => i.tmdbId), [1, 7]);
+});
+
+test("/suggest: se restano meno di 3 film allenta i filtri, prima le parole chiave poi gli anni", async () => {
+    const seen = [];
+    setupSuggest({
+        discover: (u) => {
+            seen.push({ kw: u.searchParams.get("with_keywords"), from: u.searchParams.get("primary_release_date.gte") });
+            if (u.searchParams.get("with_keywords")) return jsonResponse({ total_pages: 1, results: [discoverMovie(1)] });
+            if (u.searchParams.get("primary_release_date.gte")) return jsonResponse({ total_pages: 1, results: [discoverMovie(2)] });
+            return jsonResponse({ total_pages: 1, results: [discoverMovie(3), discoverMovie(4), discoverMovie(5)] });
+        }
+    });
+    const res = await post("/suggest", { text: TEXT }, { token: await signToken(), e: suggestEnv() });
+    assert.deepEqual(seen, [{ kw: "9807", from: "1990-01-01" }, { kw: null, from: "1990-01-01" }, { kw: null, from: null }]);
+    assert.deepEqual(res.body.items.map((i) => i.tmdbId), [3, 4, 5]);
+    assert.ok(!res.body.items[0].why.includes("parola chiave"), "senza parole chiave nel motivo");
+});
+
+test("/suggest: chiede 2 pagine di discover", async () => {
+    const pages = [];
+    setupSuggest({
+        discover: (u) => {
+            pages.push(u.searchParams.get("page"));
+            return jsonResponse({ total_pages: 5, results: [discoverMovie(Number(u.searchParams.get("page")) * 10)] });
+        }
+    });
+    aiReply = { response: '{"genres":["Thriller"],"keywords":[],"era":null}' };
+    await post("/suggest", { text: TEXT }, { token: await signToken(), e: suggestEnv() });
+    assert.deepEqual(pages, ["1", "2"]);
+});
+
+test("/suggest: senza binding AI o QUOTA -> upstream, senza contare", async () => {
+    setupSuggest();
+    const res = await post("/suggest", { text: TEXT }, { token: await signToken(), e: { ...env } });
+    assert.equal(res.status, 502);
+});

@@ -1,7 +1,44 @@
 # Cineclub: cosa è cambiato
 
 Ciao Fabio! Qui trovi cosa abbiamo aggiunto nell'app, perché, e cosa devi fare tu.
-L'ultimo giro di lavoro è sul branch `consigli-migliori`; più sotto ci sono i giri precedenti.
+L'ultimo giro di lavoro è sul branch `consigliami-ia`; più sotto ci sono i giri precedenti.
+
+---
+
+## Consigliami: cerca con una descrizione
+
+### Cosa c'è di nuovo
+- Sotto "Per te" c'è **Cerca con una descrizione**: scrivi che film avete voglia di vedere ("un thriller cupo anni
+  '90 con una rapina") e premi **Consigliami**. Arrivano 3 film con copertina, anno, generi e il motivo; un tocco
+  apre la scheda film.
+- **3 richieste al giorno per persona**, valide in tutte le stanze. La riga sotto il campo dice quante ne restano.
+  Si azzerano a mezzanotte UTC (l'una di notte in Italia).
+- Mai film già in calendario nella stanza aperta, né film che hai già salvato.
+- **I film trovati si salvano sul tuo account** e li ritrovi su telefono e PC, sotto "I tuoi consigli salvati".
+  Restano finché non li togli con la ✕, uno per uno. Se qualcuno propone uno di quei film nella stanza, resta con
+  l'etichetta "Già in calendario".
+- **Privacy:** all'IA arriva solo il testo che scrivi, mai nomi o email.
+
+### Cosa devi fare tu
+1. Su Cloudflare: crea l'archivio dei contatori e collega IA e archivio al Worker (guida, punto 3b).
+2. Scegli il modello dell'IA con [`worker/prove-ia.md`](worker/prove-ia.md) e scrivilo in `AI_MODEL`; aggiungi
+   `DAILY_AI_LIMIT` = `3`.
+3. Aggiorna il Worker incollando il nuovo `worker/index.js` e premi Deploy.
+4. **Pubblica le nuove regole Firestore** (servono per salvare i consigli), poi unisci la PR.
+
+### Come l'abbiamo provata
+- **Servizio:** 50 test automatici, 13 nuovi per `/suggest`: validazione, limite di 3 (la quarta riceve 429),
+  neuroni esauriti, secondo tentativo con JSON non valido, schema rigido dell'output dell'IA, esclusioni,
+  allentamento dei filtri, nessun identificativo inviato all'IA, consiglio restituito in caso di errore, funzione
+  di normalizzazione identica a quella del sito.
+- **App nel browser** (360 px, servizio simulato): testo troppo corto, contatore, attesa, testo inviato su una riga,
+  esclusioni, consigli rimasti, salvataggio sull'account, consigli che restano cambiando scheda e si accumulano,
+  esclusione dei già salvati, ✕ per togliere, etichetta "Già in calendario", limite raggiunto (anche dopo la
+  ricarica e da un altro dispositivo), neuroni esauriti, offline.
+- **Regole:** test per i consigli salvati pronti in `test/regole.test.mjs` (solo il proprietario legge, scrive e
+  toglie; dati validati), da lanciare con l'emulatore.
+- **Non provato:** l'IA vera di Cloudflare, KV vero, TMDB vero e le regole sull'emulatore. Va provato a mano dopo la
+  configurazione.
 
 ---
 

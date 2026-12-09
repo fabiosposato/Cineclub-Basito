@@ -117,10 +117,11 @@ function formatRuntime(minutes) {
 // ---------------------------------------------------------------------------
 
 class ApiError extends Error {
-    constructor(code, status = 0) {
+    constructor(code, status = 0, body = null) {
         super(code);
         this.code = code;
         this.status = status;
+        this.body = body;
     }
 }
 
@@ -129,7 +130,7 @@ const ERROR_MESSAGES = {
     bad_request: "Richiesta non valida.",
     not_found: "Film non trovato su TMDB.",
     forbidden_origin: "Il servizio dei film non accetta questo indirizzo.",
-    rate_limited: "Hai usato i consigli di oggi, riprova domani.",
+    rate_limited: "Hai usato i 3 consigli di oggi, riprova domani.",
     ai_quota: "I consigli con descrizione sono esauriti per oggi.",
     upstream: "TMDB non risponde, riprova tra poco.",
     network: "Il servizio dei film non risponde.",
@@ -139,7 +140,8 @@ const ERROR_MESSAGES = {
 
 export const errorMessage = (code) => ERROR_MESSAGES[code] || "Qualcosa è andato storto. Riprova.";
 
-export async function api(path, { signal } = {}, retried = false) {
+// GET di default; con `body` diventa una POST in JSON.
+export async function api(path, { signal, body: payload } = {}, retried = false) {
     if (!WORKER_URL) throw new ApiError("disabled");
     if (!navigator.onLine) throw new ApiError("offline");
     const token = await ctx.getToken(retried);
@@ -147,10 +149,14 @@ export async function api(path, { signal } = {}, retried = false) {
 
     let response;
     try {
-        response = await fetch(`${workerBase()}${path}`, {
-            headers: { Authorization: `Bearer ${token}` },
-            signal
-        });
+        response = await fetch(`${workerBase()}${path}`, payload === undefined
+            ? { headers: { Authorization: `Bearer ${token}` }, signal }
+            : {
+                method: "POST",
+                headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+                body: JSON.stringify(payload),
+                signal
+            });
     } catch (err) {
         if (err.name === "AbortError") throw err;
         throw new ApiError(navigator.onLine ? "network" : "offline");
@@ -158,8 +164,8 @@ export async function api(path, { signal } = {}, retried = false) {
     let body = null;
     try { body = await response.json(); } catch { /* corpo vuoto o non JSON */ }
     // Token appena scaduto: lo rinnovo una volta e riprovo.
-    if (response.status === 401 && !retried) return api(path, { signal }, true);
-    if (!response.ok) throw new ApiError(body?.error || "upstream", response.status);
+    if (response.status === 401 && !retried) return api(path, { signal, body: payload }, true);
+    if (!response.ok) throw new ApiError(body?.error || "upstream", response.status, body);
     return body || {};
 }
 

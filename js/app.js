@@ -36,7 +36,7 @@ import {
     Timestamp
 } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 import { firebaseConfig, SUPER_ADMIN_EMAIL, LEGACY_ROOM_ID, EMULATORS } from "./firebase-config.js";
-import { initConsigliami, renderConsigliami, consigliamiActions } from "./consigliami.js";
+import { initConsigliami, renderConsigliami, renderSuggestBox, renderSavedSuggestions, clearSuggestResults, consigliamiActions } from "./consigliami.js";
 import { initTmdb, tmdbActions, setMovieField, readMovieField, movieFieldReady, weekMovieHtml, thumbHtml } from "./tmdb.js";
 
 // ---------------------------------------------------------------------------
@@ -98,6 +98,7 @@ function emptyState() {
         ratings: [],
         invites: [],
         allUsers: [],           // solo super admin
+        savedSuggestions: [],   // consigli con descrizione salvati (users/{uid}/savedSuggestions)
         loaded: { weeks: false, ratings: false },
         fromCache: false,
         joining: false,
@@ -644,8 +645,38 @@ onAuthStateChanged(auth, (user) => {
     showScreen("loading");
     subscribeMe();
     subscribeRooms();
+    subscribeSavedSuggestions();
     if (isSuperAdmin()) subscribeAllUsers();
 });
+
+// Consigli con descrizione salvati dall'utente: restano finché non li toglie.
+function subscribeSavedSuggestions() {
+    unsub.saved = onSnapshot(collection(db, "users", uid(), "savedSuggestions"), (snap) => {
+        state.savedSuggestions = snap.docs.map((d) => d.data());
+        if (state.activeTab === "consigliami" && room()) renderSavedSuggestions();
+    }, listenerError);
+}
+
+async function saveSuggestions(items, query) {
+    const batch = writeBatch(db);
+    items.forEach((it) => {
+        batch.set(doc(db, "users", uid(), "savedSuggestions", String(it.tmdbId)), {
+            tmdbId: it.tmdbId,
+            title: String(it.title || "").slice(0, 200),
+            year: Number.isInteger(it.year) ? it.year : null,
+            posterPath: typeof it.posterPath === "string" ? it.posterPath : "",
+            genres: Array.isArray(it.genres) ? it.genres.filter((g) => typeof g === "string" && g).map((g) => g.slice(0, 30)).slice(0, 5) : [],
+            why: String(it.why || "").slice(0, 200),
+            query: String(query || "").slice(0, 400),
+            savedAt: serverTimestamp()
+        });
+    });
+    await batch.commit();
+}
+
+async function removeSuggestion(tmdbId) {
+    await deleteDoc(doc(db, "users", uid(), "savedSuggestions", String(tmdbId)));
+}
 
 function subscribeMe() {
     unsub.me = onSnapshot(doc(usersCol, uid()), { includeMetadataChanges: true }, (snap) => {
@@ -810,6 +841,7 @@ async function joinWithInvite(invite) {
 
 function selectRoom(roomId) {
     if (roomId === state.roomId) return;
+    clearSuggestResults();
     stopRoomListeners();
     state.roomId = roomId;
     state.weeks = [];
@@ -925,7 +957,10 @@ function renderApp() {
     renderCalendar();
     renderVoting();
     renderLeaderboard();
-    if (state.activeTab === "consigliami") renderConsigliami();
+    if (state.activeTab === "consigliami") {
+        renderConsigliami();
+        renderSavedSuggestions();
+    }
     if (!$("superadmin-modal").hidden) renderSuperAdmin();
     if (!$("rooms-modal").hidden) renderRoomsModal();
 }
@@ -1249,6 +1284,7 @@ function renderLeaderboard() {
 }
 
 function switchTab(tab) {
+    if (state.activeTab === "consigliami" && tab !== "consigliami") clearSuggestResults();
     state.activeTab = tab;
     ["calendar", "voting", "leaderboard", "consigliami"].forEach((t) => {
         $(`view-${t}`).hidden = t !== tab;
@@ -1256,7 +1292,11 @@ function switchTab(tab) {
         if (t === tab) btn.setAttribute("aria-current", "page");
         else btn.removeAttribute("aria-current");
     });
-    if (tab === "consigliami" && room()) renderConsigliami();
+    if (tab === "consigliami" && room()) {
+        renderConsigliami();
+        renderSuggestBox();
+        renderSavedSuggestions();
+    }
     window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
@@ -2245,8 +2285,10 @@ initTmdb({
 });
 initConsigliami({
     getState: () => (room() && state.user
-        ? { roomId: state.roomId, uid: uid(), weeks: state.weeks, currentMonday: currentMonday() }
-        : null)
+        ? { roomId: state.roomId, uid: uid(), weeks: state.weeks, currentMonday: currentMonday(), saved: state.savedSuggestions }
+        : null),
+    saveSuggestions,
+    removeSuggestion
 });
 captureInviteFromUrl();
 switchTab("calendar");

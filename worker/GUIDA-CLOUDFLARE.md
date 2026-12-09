@@ -49,8 +49,32 @@ Mai in chat, mai nel repo, mai in un messaggio. Premi **Deploy** (o **Save and d
 `ALLOWED_ORIGINS` dice da quali siti il servizio accetta richieste. `http://localhost:8000` serve solo per le prove
 sul computer: se non lo usi puoi toglierlo.
 
-Nelle fasi successive (consigli) si aggiungeranno `AI_MODEL`, `DAILY_AI_LIMIT` e i collegamenti `AI` e `QUOTA`:
-per questa fase **non servono**.
+Per i consigli con descrizione servono altre impostazioni: sono nel punto 3b.
+
+## 3b. Consigli con descrizione: IA e contatori
+
+Servono per il blocco "Cerca con una descrizione". Senza, il resto dell'app funziona e quel blocco risponde
+"Il servizio dei consigli non risponde".
+
+1. **Crea l'archivio dei contatori (KV).** Nel menu a sinistra **Storage & Databases** → **Workers KV** (o **KV**)
+   → **Create** (o "Create a namespace"). Nome: `cineclub-quota`. Lì il Worker conta quanti consigli ha usato ognuno
+   oggi; i contatori si cancellano da soli dopo 2 giorni.
+2. **Collega l'archivio al Worker.** Pagina del Worker `cineclubbasito` → **Settings** → **Bindings** → **Add
+   binding** → **KV namespace**. Nome della variabile: `QUOTA` (maiuscolo). Namespace: `cineclub-quota`. Salva.
+3. **Collega l'IA.** Sempre in **Bindings** → **Add binding** → **Workers AI**. Nome della variabile: `AI`. Salva.
+4. **Scegli il modello** seguendo [`worker/prove-ia.md`](prove-ia.md) (10 minuti nel playground di Cloudflare).
+5. **Aggiungi due variabili** in **Settings** → **Variables and Secrets** → **Add**, tipo *Text*:
+
+   | Nome | Valore |
+   |---|---|
+   | `AI_MODEL` | il nome esatto del modello scelto, per esempio `@cf/meta/llama-3.1-8b-instruct` |
+   | `DAILY_AI_LIMIT` | `3` |
+
+6. **Deploy.**
+
+Limiti gratuiti: l'IA ha 10.000 "neuroni" al giorno per tutto l'account. Quando finiscono, i consigli con
+descrizione rispondono "esauriti per oggi" fino all'una di notte (mezzanotte UTC); non si paga nulla. KV ne concede
+1.000 scritture al giorno: ogni consiglio ne usa una (due se qualcosa va storto e il consiglio viene restituito).
 
 ## 4. Copia l'indirizzo nel Cineclub
 
@@ -85,7 +109,8 @@ Cosa vogliono dire gli errori:
 | `bad_request` (400) | richiesta non valida (per esempio una sola lettera) | niente, l'app lo gestisce |
 | `not_found` (404) | film inesistente su TMDB | niente |
 | `upstream` (502) | TMDB non risponde o rifiuta il token | ricontrolla `TMDB_READ_TOKEN` (intero, rigenerato). Se è giusto, TMDB è giù: riprova più tardi |
-| `rate_limited` (429), `ai_quota` (503) | limiti dei consigli con IA | arriveranno con la fase 3 |
+| `rate_limited` (429) | l'utente ha già usato i 3 consigli con descrizione di oggi | niente: si azzera a mezzanotte UTC (l'una di notte in Italia) |
+| `ai_quota` (503) | finiti i neuroni gratuiti dell'IA per oggi | niente: si azzera a mezzanotte UTC |
 
 ## 6. Registri e aggiornamenti
 
