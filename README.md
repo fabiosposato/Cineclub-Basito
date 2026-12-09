@@ -170,8 +170,11 @@ dominio.
    Ripeti ogni volta che il file cambia.
 2. **Login:** Authentication, Sign-in method, attiva "Email/Password".
 3. **API key:** console.cloud.google.com, progetto `cineclub-basito`, API e servizi, Credenziali, "Browser key",
-   Restrizioni delle applicazioni: "Siti web" con `https://fabiosposato.github.io/*` (più `http://localhost/*` per
-   provarla in locale).
+   Restrizioni delle applicazioni: "Siti web" con `https://fabiosposato.github.io/*`,
+   `https://cineclub-basito.firebaseapp.com/*` e `https://cineclub-basito.web.app/*` (più `http://localhost/*` per
+   provarla in locale). I due domini di Firebase servono: i link delle email (verifica, cambio email, password
+   dimenticata) aprono una pagina lì, e senza quei domini la chiave viene rifiutata e la pagina dice "link scaduto
+   o già usato".
 4. **Email in italiano** (facoltativo): Authentication, Templates, lingua italiano. Lì ci sono anche i testi delle
    email di verifica e di cambio email.
 
