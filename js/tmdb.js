@@ -40,6 +40,13 @@ export function initTmdb(options) {
 
 export const searchEnabled = () => !!WORKER_URL;
 
+// Indirizzo del servizio senza barra finale. Se manca "https://", lo aggiungo: senza, il browser
+// lo leggerebbe come un percorso del sito e la ricerca non partirebbe.
+function workerBase() {
+    const url = WORKER_URL.trim().replace(/\/+$/, "");
+    return /^https?:\/\//.test(url) ? url : `https://${url}`;
+}
+
 // ---------------------------------------------------------------------------
 // Utilità
 // ---------------------------------------------------------------------------
@@ -140,7 +147,7 @@ async function api(path, { signal } = {}, retried = false) {
 
     let response;
     try {
-        response = await fetch(`${WORKER_URL.replace(/\/+$/, "")}${path}`, {
+        response = await fetch(`${workerBase()}${path}`, {
             headers: { Authorization: `Bearer ${token}` },
             signal
         });

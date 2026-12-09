@@ -24,7 +24,7 @@ export const LEGACY_ROOM_ID = "cineclub-basito";
 // Indirizzo pubblico del servizio Cloudflare (worker/index.js), per esempio
 // "https://cineclub.tuonome.workers.dev". Non è un segreto: il token TMDB resta su Cloudflare.
 // Finché è vuoto la ricerca dei film è spenta e il titolo si scrive a mano, come prima.
-export const WORKER_URL = "cineclubbasito.mattifabi.workers.dev";
+export const WORKER_URL = "https://cineclubbasito.mattifabi.workers.dev";
 
 // Solo per le prove in locale: aprendo l'app con ?emulatori nell'indirizzo si collega agli
 // emulatori Firebase sul proprio computer invece che al progetto vero.
