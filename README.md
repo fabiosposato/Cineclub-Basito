@@ -53,7 +53,7 @@ nel frattempo l'ha preso qualcun altro, al primo accesso l'app chiede di sceglie
 | Proporre il film, scegliere giorno e ora, scrivere le note, segnare "Visto" | ✓ | ✓ | ✓ |
 | Votare e cambiare il proprio voto | ✓ | ✓ | ✓ |
 | Cambiare il proprio username e la propria email | ✓ | ✓ | ✓ |
-| Aggiungere o eliminare settimane, cambiare il turno di una settimana | | ✓ | ✓ |
+| Aggiungere o eliminare settimane (anche passate), cambiare il turno di una settimana | | ✓ | ✓ |
 | Votare per conto di un membro (chi non usa l'app) | | ✓ | ✓ |
 | Riordinare i membri, togliere qualcuno, rinominare la stanza | | ✓ | ✓ |
 | Creare e revocare inviti | | ✓ | ✓ |
@@ -110,6 +110,10 @@ Authentication, Users.
 L'ordine dei membri nelle impostazioni è l'ordine di rotazione. Quando lo cambi, l'app ricalcola il turno solo delle
 settimane future ancora vuote (senza film né voti); le settimane passate o già proposte non si toccano.
 "Svuota settimane future vuote" toglie solo quelle settimane, lo storico resta.
+
+Per registrare serate già fatte, nelle impostazioni della stanza **Aggiungi una settimana passata** crea una settimana
+prima della più vecchia (o quella scorsa, se il calendario parte da questa), con il turno di chi precede nella
+rotazione. Si apre dall'Archivio per scegliere turno, film e stato.
 
 ---
 
