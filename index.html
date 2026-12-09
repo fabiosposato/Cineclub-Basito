@@ -269,7 +269,14 @@
                 </div>
                 <div>
                     <label for="edit-week-movie" class="label">Film proposto</label>
-                    <input type="text" id="edit-week-movie" maxlength="200" class="input" placeholder="Es. Pulp Fiction, Dune, Parasite...">
+                    <div id="movie-search">
+                        <input type="text" id="edit-week-movie" maxlength="200" class="input" placeholder="Es. Pulp Fiction, Dune, Parasite..."
+                            role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="movie-results"
+                            autocomplete="off" autocapitalize="off" spellcheck="false">
+                        <ul id="movie-results" role="listbox" aria-label="Film trovati" hidden class="mt-1 max-h-72 overflow-y-auto rounded-xl border border-zinc-700 bg-cinema-850 py-1 shadow-2xl"></ul>
+                    </div>
+                    <div id="movie-picked" hidden></div>
+                    <p id="movie-search-status" aria-live="polite" class="mt-1 min-h-4 text-[11px] text-zinc-500"></p>
                 </div>
                 <div>
                     <div class="mb-1 flex items-center justify-between">
@@ -402,6 +409,23 @@
                 <p class="leading-relaxed text-zinc-400">Puoi proporre film, scegliere giorno e ora della serata e votare. Membri, turni e inviti li gestisce <span id="settings-admins-display" class="font-semibold text-zinc-200"></span>.</p>
                 <p class="text-[11px] text-zinc-400">Ordine dei turni: <span id="settings-members-display" class="font-semibold text-zinc-200"></span></p>
             </div>
+
+            <!-- Attribuzione TMDB: obbligatoria per usare le sue API -->
+            <div class="space-y-1 border-t border-zinc-800 pt-4 text-[11px] leading-relaxed text-zinc-500">
+                <p>Titoli, copertine e schede dei film vengono da <a href="https://www.themoviedb.org/" target="_blank" rel="noopener" class="font-semibold text-zinc-400 underline hover:text-zinc-200">TMDB</a>.</p>
+                <p lang="en">This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODALE: scheda film (sola lettura) -->
+    <div id="movie-modal" hidden class="modal">
+        <div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="movie-sheet-title">
+            <div class="flex items-center justify-between border-b border-zinc-800 pb-3">
+                <span class="text-[11px] font-bold uppercase tracking-wider text-amber-400">Scheda film</span>
+                <button type="button" data-action="close-modal" class="modal-close" aria-label="Chiudi">✕</button>
+            </div>
+            <div id="movie-sheet" class="space-y-4"></div>
         </div>
     </div>
 

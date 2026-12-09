@@ -36,6 +36,7 @@ import {
     Timestamp
 } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 import { firebaseConfig, SUPER_ADMIN_EMAIL, LEGACY_ROOM_ID, EMULATORS } from "./firebase-config.js";
+import { initTmdb, tmdbActions, setMovieField, readMovieField, movieFieldReady, weekMovieHtml, thumbHtml } from "./tmdb.js";
 
 // ---------------------------------------------------------------------------
 // Firebase
@@ -976,7 +977,7 @@ function weekCard(week, number, isCurrent) {
                 <span class="rounded-md border border-amber-500/20 bg-amber-500/10 px-2 py-0.5 font-bold text-amber-400">🎟️ ${escapeHtml(memberName(week.proposerUid))}${mine ? " (tu)" : ""}</span>
             </div>
             ${movie
-                ? `<h3 class="pt-0.5 text-base font-extrabold tracking-tight text-white">🎬 ${escapeHtml(week.movieTitle)}</h3>`
+                ? weekMovieHtml(week)
                 : `<p class="pt-0.5 text-sm italic text-zinc-500">Nessun film ancora proposto...</p>`}
             ${when ? `
             <div class="flex items-center justify-between gap-2 rounded-xl border border-zinc-800 bg-zinc-800/60 py-1.5 pl-3 pr-1.5 text-xs text-zinc-200">
@@ -1091,9 +1092,12 @@ function renderVotingCard() {
 
     const header = `
         <div class="flex items-center justify-between rounded-2xl border border-zinc-700/60 bg-zinc-800/60 p-3.5">
-            <div class="min-w-0">
-                <span class="text-[11px] text-zinc-400">Proposto da <strong class="text-amber-400">${escapeHtml(memberName(week.proposerUid))}</strong></span>
-                <h3 class="truncate text-base font-extrabold text-white">${escapeHtml(week.movieTitle)}</h3>
+            <div class="flex min-w-0 items-center gap-3">
+                ${thumbHtml(week)}
+                <div class="min-w-0">
+                    <span class="text-[11px] text-zinc-400">Proposto da <strong class="text-amber-400">${escapeHtml(memberName(week.proposerUid))}</strong></span>
+                    <h3 class="truncate text-base font-extrabold text-white">${escapeHtml(week.movieTitle)}</h3>
+                </div>
             </div>
             <div class="shrink-0 text-right">
                 <div class="text-2xl font-black text-amber-400">${stats.avg !== null ? stats.avg.toFixed(1) : "-"}</div>
@@ -1187,6 +1191,7 @@ function renderLeaderboard() {
             <div class="flex items-center justify-between gap-2 rounded-xl border border-zinc-800 bg-zinc-800/50 p-3">
                 <div class="flex min-w-0 items-center gap-2.5">
                     <span class="w-6 shrink-0 text-center text-base font-bold">${medal}</span>
+                    ${thumbHtml(week)}
                     <div class="min-w-0">
                         <div class="truncate text-sm font-bold text-white">${escapeHtml(week.movieTitle)}</div>
                         <div class="text-[11px] text-zinc-400">Scelto da ${escapeHtml(memberName(week.proposerUid))} · ${stats.count} ${stats.count === 1 ? "voto" : "voti"}</div>
@@ -1307,7 +1312,7 @@ function openEditWeek(weekId) {
     dateInput.max = addDays(week.startDate, 6);
     dateInput.value = isYmd(week.eventDate) ? week.eventDate : "";
     $("edit-week-time").value = isHm(week.eventTime) ? week.eventTime : "";
-    $("edit-week-movie").value = week.movieTitle || "";
+    setMovieField(week);
     $("edit-week-notes").value = week.notes || "";
     document.querySelectorAll('input[name="week-status"]').forEach((r) => {
         r.checked = r.value === (week.status || "da_proporre");
@@ -1321,7 +1326,8 @@ async function saveWeek() {
     const week = state.weeks.find((w) => w.id === id);
     if (!week) return;
 
-    const movieTitle = $("edit-week-movie").value.trim();
+    await movieFieldReady();
+    const { movieTitle, fields: movieFields } = readMovieField(week);
     const notes = $("edit-week-notes").value.trim();
     const eventDate = $("edit-week-date").value;
     const eventTime = $("edit-week-time").value;
@@ -1343,6 +1349,7 @@ async function saveWeek() {
         eventTime: eventDate && isHm(eventTime) ? eventTime : "",
         notes,
         status,
+        ...movieFields,
         updatedAt: serverTimestamp(),
         updatedBy: uid()
     };
@@ -2043,7 +2050,8 @@ const actions = {
     "create-invite": () => createInvite(),
     "share-invite": (el) => shareInvite(el.dataset.code),
     "revoke-invite": (el) => revokeInvite(el.dataset.code),
-    "clear-future-weeks": () => clearFutureWeeks()
+    "clear-future-weeks": () => clearFutureWeeks(),
+    ...tmdbActions
 };
 
 document.addEventListener("click", (e) => {
@@ -2186,5 +2194,11 @@ $("form-create-room").addEventListener("submit", (e) => {
 });
 
 // Avvio
+initTmdb({
+    getToken: (forceRefresh) => auth.currentUser ? auth.currentUser.getIdToken(forceRefresh) : Promise.resolve(null),
+    getWeek: (weekId) => state.weeks.find((w) => w.id === weekId) || null,
+    openModal,
+    closeModal
+});
 captureInviteFromUrl();
 switchTab("calendar");

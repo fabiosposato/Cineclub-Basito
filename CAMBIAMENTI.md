@@ -1,7 +1,49 @@
 # Cineclub: cosa è cambiato
 
-Ciao Fabio! Qui trovi cosa abbiamo aggiunto nell'app, perché, e cosa devi fare tu per diventare super admin.
-L'ultimo giro di lavoro è sul branch `stanze-e-username`; più sotto c'è il riepilogo del rifacimento precedente.
+Ciao Fabio! Qui trovi cosa abbiamo aggiunto nell'app, perché, e cosa devi fare tu.
+L'ultimo giro di lavoro è sul branch `tmdb-copertine`; più sotto ci sono i giri precedenti.
+
+---
+
+## Ricerca film, copertine e scheda film (TMDB)
+
+### Cosa c'è di nuovo
+- **Cerchi il film mentre scrivi.** Nella settimana, al posto del campo di testo, scrivi almeno due lettere e
+  compaiono fino a 6 film da TMDB con copertina, anno e titolo originale. Lo scegli col dito o con frecce e Invio.
+  Se il film non c'è, l'ultima riga "Usa «...» come titolo libero" tiene il testo così com'è (senza copertina).
+- **Il film scelto diventa una scheda** con copertina, titolo, anno, generi e il pulsante **Cambia film**. Se poi
+  modifichi il titolo a mano, copertina e dati si tolgono (il film non è più quello).
+- **Le card del calendario** mostrano copertina, anno e generi. Un tocco sul film apre la **scheda film**: regista,
+  primi 5 attori, durata, frase di lancio e trama (con l'avviso che può contenere anticipazioni; se in italiano non
+  c'è, quella inglese). È uguale per tutti e non si modifica.
+- **Miniature** anche nei voti e in classifica.
+- **Offline:** l'app si apre lo stesso, le copertine già viste restano, la scheda mostra i dati salvati e la ricerca
+  dice che sei offline (il titolo si può sempre scrivere a mano).
+- I film già in calendario restano senza copertina: niente recupero automatico.
+
+### Perché un servizio su Cloudflare
+Per usare TMDB serve un token che non può stare nel sito (il repo è pubblico, chiunque lo leggerebbe). Lo tiene un
+piccolo servizio gratuito su Cloudflare, che risponde solo a chi ha fatto l'accesso al Cineclub. Il sito conosce
+solo il suo indirizzo.
+
+### Cosa devi fare tu
+1. **Rigenera il token TMDB** (è già passato in una chat) e pubblica il servizio seguendo
+   [`worker/GUIDA-CLOUDFLARE.md`](worker/GUIDA-CLOUDFLARE.md).
+2. Scrivi l'indirizzo del servizio in `WORKER_URL` (`js/firebase-config.js`) e fai il commit. Finché è vuoto
+   l'app funziona come prima, senza ricerca.
+3. **Pubblica le nuove regole Firestore** (`firestore.rules`) insieme all'app: senza, chi non gestisce la stanza
+   non riesce a salvare un film scelto da TMDB (i titoli liberi invece funzionano anche con le regole vecchie).
+4. Facoltativo: scarica il logo ufficiale di TMDB dalla pagina loghi di themoviedb.org, salvalo come
+   `icons/tmdb.svg` e dimmelo, così lo aggiungiamo accanto all'attribuzione (oggi c'è solo il testo).
+
+### Come l'abbiamo provata
+- **Servizio:** 29 test automatici (`node --test`) con TMDB e Google simulati: verifica dell'accesso (token
+  scaduti, falsi, di un altro progetto, non firmati), CORS, cache, errori, pulizia dei dati.
+- **App nel browser** (Chromium largo come un telefono, 360 px) con Firebase e servizio simulati: ricerca con attesa
+  e annullamento, tastiera, scelta e salvataggio, titolo libero, cambio film, card, scheda film, voti, classifica,
+  settimane vecchie senza i campi nuovi, offline.
+- **Non provato:** il servizio vero su Cloudflare, TMDB vero, le regole sull'emulatore (qui non c'era): il test delle
+  regole è pronto in `test/regole.test.mjs`.
 
 ---
 
