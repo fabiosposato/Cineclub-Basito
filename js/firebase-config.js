@@ -18,4 +18,4 @@ export const ROOM_ID = "cineclub-basito";
 
 // Email dell'account Firebase che crea il cineclub al primo avvio e ne diventa admin.
 // Deve coincidere con quella scritta in firestore.rules (funzione isBootstrapAdmin).
-export const BOOTSTRAP_ADMIN_EMAIL = "iobasito@cineclub.local";
+export const BOOTSTRAP_ADMIN_EMAIL = "admin@cineclub.local";

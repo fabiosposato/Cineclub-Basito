@@ -25,7 +25,7 @@ GitHub Pages: https://fabiosposato.github.io/Cineclub-Basito/
 
 ### Primo avvio (una volta sola)
 1. Su Firebase Console devono essere pronte le regole e il login email/password (vedi [Configurazione Firebase](#configurazione-firebase)).
-2. Apri l'app e accedi con l'account admin `iobasito@cineclub.local`.
+2. Apri l'app e accedi con l'account admin `admin@cineclub.local`.
 3. L'app vede che il cineclub non esiste e ti chiede di crearlo: nome del club e tuo nome. Diventi admin.
 
 L'email dell'admin iniziale è scritta in due posti che devono coincidere: `BOOTSTRAP_ADMIN_EMAIL` in

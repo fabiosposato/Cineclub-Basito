@@ -19,7 +19,7 @@ service cloud.firestore {
 
     // Deve coincidere con BOOTSTRAP_ADMIN_EMAIL in js/firebase-config.js.
     function isBootstrapAdmin() {
-      return signedIn() && request.auth.token.email == 'iobasito@cineclub.local';
+      return signedIn() && request.auth.token.email == 'admin@cineclub.local';
     }
 
     function validName(name) {
