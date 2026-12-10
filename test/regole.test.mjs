@@ -232,3 +232,28 @@ test("consigli salvati: dati non validi negati", { skip }, async () => {
     assert.equal(await write(MEMBER, SP, { ...SAVED, savedAt: "ieri" }), DENIED);
     assert.equal(await write(MEMBER, SP, { ...SAVED, year: null, posterPath: "" }), OK, "anno e copertina possono mancare");
 });
+
+// --- Notifiche: users/{uid}/notifications/settings ------------------------------------
+
+const NP = `users/${MEMBER}/notifications/settings`;
+const NOTIFY_OK = { film: true, date: true, seen: false, tokens: ["t".repeat(150)], updatedAt: TS };
+
+test("notifiche: il proprietario salva e legge le sue scelte", { skip }, async () => {
+    assert.equal(await write(MEMBER, NP, NOTIFY_OK), OK);
+    assert.equal(await readDoc(MEMBER, NP), OK);
+    assert.equal(await write(MEMBER, NP, { ...NOTIFY_OK, tokens: [] }), OK);
+});
+
+test("notifiche: nessun altro le legge o le scrive", { skip }, async () => {
+    assert.equal(await write(MEMBER, NP, NOTIFY_OK), OK);
+    assert.equal(await readDoc(ADMIN, NP), DENIED);
+    assert.equal(await write(ADMIN, NP, NOTIFY_OK), DENIED);
+});
+
+test("notifiche: dati non validi negati", { skip }, async () => {
+    assert.equal(await write(MEMBER, `users/${MEMBER}/notifications/altro`, NOTIFY_OK), DENIED, "solo il documento settings");
+    assert.equal(await write(MEMBER, NP, { ...NOTIFY_OK, film: "sì" }), DENIED);
+    assert.equal(await write(MEMBER, NP, { ...NOTIFY_OK, tokens: Array.from({ length: 11 }, (_, i) => `token-numero-${i}-abcdefghij`) }), DENIED);
+    assert.equal(await write(MEMBER, NP, { ...NOTIFY_OK, tokens: ["corto"] }), DENIED);
+    assert.equal(await write(MEMBER, NP, { ...NOTIFY_OK, extra: true }), DENIED);
+});

@@ -26,6 +26,10 @@ export const LEGACY_ROOM_ID = "cineclub-basito";
 // Finché è vuoto la ricerca dei film è spenta e il titolo si scrive a mano, come prima.
 export const WORKER_URL = "https://cineclubbasito.mattifabi.workers.dev";
 
+// Chiave pubblica per le notifiche push (Firebase Console > Impostazioni progetto > Cloud Messaging >
+// Certificati web push > "Coppia di chiavi"). Non è un segreto. Finché è vuota le notifiche sono spente.
+export const VAPID_KEY = "";
+
 // Solo per le prove in locale: aprendo l'app con ?emulatori nell'indirizzo si collega agli
 // emulatori Firebase sul proprio computer invece che al progetto vero.
 export const EMULATORS = new URLSearchParams(location.search).has("emulatori")

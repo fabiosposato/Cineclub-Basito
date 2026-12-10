@@ -6,6 +6,7 @@ rules_version = '2';
 // Struttura dati:
 //   users/{uid}                         name (username), nameKey (username minuscolo)
 //   users/{uid}/savedSuggestions/{tmdbId}  consigli con descrizione salvati dall'utente (solo suoi)
+//   users/{uid}/notifications/settings     scelte sulle notifiche e token dei dispositivi (solo suoi)
 //   usernames/{nameKey}                 uid: tiene gli username unici
 //   rooms/{roomId}                      clubName, members [uid in ordine di rotazione], admins [uid dei subadmin]
 //   rooms/{roomId}/profiles/{uid}       inviteCode, joinedAt (prova d'ingresso con l'invito; "name" solo nei vecchi profili)
@@ -91,6 +92,28 @@ service cloud.firestore {
       }
       allow read, delete: if signedIn() && request.auth.uid == userId;
       allow create, update: if signedIn() && request.auth.uid == userId && validSaved(request.resource.data);
+    }
+
+    // Notifiche: le scelte dell'utente e i token dei suoi dispositivi (massimo 10). Solo il proprietario.
+    // Il servizio Cloudflare le legge con l'account di servizio, che non passa da queste regole.
+    match /users/{userId}/notifications/{docId} {
+      function validTokenAt(t, i) {
+        return t.size() <= i || (t[i] is string && t[i].size() >= 20 && t[i].size() <= 4096);
+      }
+      function validNotify(d) {
+        return docId == 'settings'
+          && d.keys().hasOnly(['film', 'date', 'seen', 'tokens', 'updatedAt'])
+          && d.get('film', true) is bool && d.get('date', true) is bool && d.get('seen', false) is bool
+          && d.get('tokens', []) is list && d.get('tokens', []).size() <= 10
+          && validTokenAt(d.get('tokens', []), 0) && validTokenAt(d.get('tokens', []), 1)
+          && validTokenAt(d.get('tokens', []), 2) && validTokenAt(d.get('tokens', []), 3)
+          && validTokenAt(d.get('tokens', []), 4) && validTokenAt(d.get('tokens', []), 5)
+          && validTokenAt(d.get('tokens', []), 6) && validTokenAt(d.get('tokens', []), 7)
+          && validTokenAt(d.get('tokens', []), 8) && validTokenAt(d.get('tokens', []), 9)
+          && d.updatedAt is timestamp;
+      }
+      allow read, delete: if signedIn() && request.auth.uid == userId;
+      allow create, update: if signedIn() && request.auth.uid == userId && validNotify(request.resource.data);
     }
 
     match /usernames/{key} {

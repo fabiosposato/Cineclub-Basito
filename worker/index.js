@@ -13,7 +13,8 @@
 //   AI_MODEL             variabile: il modello Workers AI scelto con worker/prove-ia.md
 //   DAILY_AI_LIMIT       variabile: 3 (consigli con descrizione al giorno per utente)
 //   AI                   binding Workers AI
-//   QUOTA                binding KV: contatori giornalieri dei consigli con descrizione
+//   QUOTA                binding KV: contatori giornalieri dei consigli con descrizione (e delle notifiche)
+//   FIREBASE_SERVICE_ACCOUNT  segreto: il file JSON dell'account di servizio Firebase (solo per le notifiche)
 //
 // Endpoint di questa fase:
 //   GET /                pubblico: dice solo che il servizio risponde (per la prova dal browser)
@@ -21,6 +22,7 @@
 //   GET /movie/:id       dettagli di un film
 //   GET /recommendations?ids=1,2,3   film consigliati da TMDB per quei film (massimo 5 id), uniti
 //   POST /suggest        descrizione in testo -> IA -> TMDB -> 3 film (conta nel limite giornaliero)
+//   POST /notify         dopo un salvataggio: avvisa gli altri membri della stanza (notifiche push)
 //
 // Ogni richiesta (tranne GET /) porta "Authorization: Bearer <ID token Firebase>".
 // Errori: JSON { "error": codice } con lo stato HTTP giusto.
@@ -75,9 +77,10 @@ async function handleRequest(request, env, ctx) {
         const isSearch = path === "/search";
         const isRecs = path === "/recommendations";
         const isSuggest = path === "/suggest";
+        const isNotify = path === "/notify";
         const movieMatch = path.match(/^\/movie\/([^/]+)$/);
-        if (!isSearch && !isRecs && !isSuggest && !movieMatch) return json({ error: "not_found" }, 404, cors);
-        if (request.method !== (isSuggest ? "POST" : "GET")) return json({ error: "method_not_allowed" }, 405, cors);
+        if (!isSearch && !isRecs && !isSuggest && !isNotify && !movieMatch) return json({ error: "not_found" }, 404, cors);
+        if (request.method !== (isSuggest || isNotify ? "POST" : "GET")) return json({ error: "method_not_allowed" }, 405, cors);
 
         const user = await verifyFirebaseToken(request.headers.get("Authorization"), env);
         if (!user) return json({ error: "unauthorized" }, 401, cors);
@@ -85,6 +88,7 @@ async function handleRequest(request, env, ctx) {
         if (isSearch) return await searchMovies(url, request, env, ctx, cors);
         if (isRecs) return await recommendations(url, request, env, ctx, cors);
         if (isSuggest) return await suggest(user, request, env, ctx, cors);
+        if (isNotify) return await notify(user, request, env, ctx, cors);
         return await movieDetails(movieMatch[1], request, env, ctx, cors);
     } catch (err) {
         if (err instanceof HttpError) return json({ error: err.code, ...err.extra }, err.status, cors);
@@ -726,4 +730,297 @@ async function suggest(user, request, env, ctx, cors) {
         await refundQuota(env, key);
         throw err;
     }
+}
+
+// ---------------------------------------------------------------------------
+// POST /notify: notifiche push agli altri membri della stanza
+// ---------------------------------------------------------------------------
+//
+// Il sito, dopo aver salvato una settimana, dice "ho cambiato il film / la data / segnato visto".
+// Il Worker non si fida: legge la stanza e la settimana da Firestore con l'account di servizio,
+// controlla che chi scrive sia membro, confronta con l'ultima versione già notificata (in KV) e
+// avvisa solo per i cambiamenti veri. Ogni membro sceglie quali notifiche ricevere
+// (users/{uid}/notifications/settings), e lì ci sono anche i token dei suoi dispositivi.
+
+const NOTIFY_KINDS = ["film", "date", "seen"];
+const NOTIFY_DEFAULTS = { film: true, date: true, seen: false };
+const NOTIFY_DAILY_LIMIT = 40;          // salvataggi con notifica al giorno per utente
+const NOTIFY_SNAPSHOT_TTL = 120 * 24 * 3600;
+const MAX_PUSH_PER_REQUEST = 40;        // i Worker gratuiti hanno 50 sottorichieste per chiamata
+const SAFE_ID = /^[A-Za-z0-9_-]{1,128}$/;
+
+// --- Account di servizio: token di accesso Google (in memoria finché vale) ---
+
+const googleToken = { value: null, expiresAt: 0 };
+
+function pemToBytes(pem) {
+    const base64 = pem.replace(/-----[^-]+-----/g, "").replace(/\s+/g, "");
+    const binary = atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return bytes;
+}
+
+function bytesToBase64Url(bytes) {
+    let binary = "";
+    for (const b of new Uint8Array(bytes)) binary += String.fromCharCode(b);
+    return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+const jsonToBase64Url = (obj) => bytesToBase64Url(new TextEncoder().encode(JSON.stringify(obj)));
+
+function serviceAccount(env) {
+    try {
+        const sa = JSON.parse(env.FIREBASE_SERVICE_ACCOUNT || "");
+        if (sa.client_email && sa.private_key) return sa;
+    } catch { /* sotto */ }
+    console.error("Manca o non è valido il segreto FIREBASE_SERVICE_ACCOUNT");
+    throw new HttpError(502, "upstream");
+}
+
+async function googleAccessToken(env) {
+    if (googleToken.value && Date.now() < googleToken.expiresAt) return googleToken.value;
+    const sa = serviceAccount(env);
+    const now = Math.floor(Date.now() / 1000);
+    const unsigned = `${jsonToBase64Url({ alg: "RS256", typ: "JWT" })}.${jsonToBase64Url({
+        iss: sa.client_email,
+        scope: "https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/firebase.messaging",
+        aud: "https://oauth2.googleapis.com/token",
+        iat: now,
+        exp: now + 3600
+    })}`;
+    let signature;
+    try {
+        const key = await crypto.subtle.importKey(
+            "pkcs8", pemToBytes(sa.private_key), { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"]
+        );
+        signature = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key, new TextEncoder().encode(unsigned));
+    } catch {
+        console.error("La chiave privata dell'account di servizio non è leggibile");
+        throw new HttpError(502, "upstream");
+    }
+    const response = await fetch("https://oauth2.googleapis.com/token", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+            grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
+            assertion: `${unsigned}.${bytesToBase64Url(signature)}`
+        })
+    });
+    if (!response.ok) {
+        console.error(`Google ha rifiutato l'account di servizio (${response.status})`);
+        throw new HttpError(502, "upstream");
+    }
+    const data = await response.json();
+    googleToken.value = data.access_token;
+    googleToken.expiresAt = Date.now() + Math.max(60, (data.expires_in || 3600) - 120) * 1000;
+    return googleToken.value;
+}
+
+// --- Firestore via REST (l'account di servizio scavalca le regole: si controlla tutto qui) ---
+
+function fsValue(v) {
+    if (!v || typeof v !== "object") return null;
+    if ("stringValue" in v) return v.stringValue;
+    if ("integerValue" in v) return Number(v.integerValue);
+    if ("doubleValue" in v) return v.doubleValue;
+    if ("booleanValue" in v) return v.booleanValue;
+    if ("nullValue" in v) return null;
+    if ("timestampValue" in v) return v.timestampValue;
+    if ("arrayValue" in v) return (v.arrayValue.values || []).map(fsValue);
+    if ("mapValue" in v) return fsFields(v.mapValue.fields || {});
+    return null;
+}
+
+function fsFields(fields) {
+    return Object.fromEntries(Object.entries(fields || {}).map(([k, v]) => [k, fsValue(v)]));
+}
+
+const fsBase = (projectId) => `projects/${projectId}/databases/(default)/documents`;
+
+// Più documenti in una sola chiamata: { percorso: dati | null }.
+async function fsBatchGet(env, token, paths) {
+    const base = fsBase(env.FIREBASE_PROJECT_ID);
+    const response = await fetch(`https://firestore.googleapis.com/v1/${base}:batchGet`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ documents: paths.map((p) => `${base}/${p}`) })
+    });
+    if (!response.ok) {
+        console.error(`Firestore ha risposto ${response.status} alla lettura per le notifiche`);
+        throw new HttpError(502, "upstream");
+    }
+    const out = Object.fromEntries(paths.map((p) => [p, null]));
+    for (const entry of await response.json()) {
+        if (entry.found) out[entry.found.name.slice(base.length + 1)] = fsFields(entry.found.fields);
+    }
+    return out;
+}
+
+// Toglie dei token non più validi dalle impostazioni di un utente (al meglio).
+async function fsRemoveTokens(env, token, uid, tokens) {
+    const base = fsBase(env.FIREBASE_PROJECT_ID);
+    try {
+        await fetch(`https://firestore.googleapis.com/v1/${base}:commit`, {
+            method: "POST",
+            headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+            body: JSON.stringify({
+                writes: [{
+                    transform: {
+                        document: `${base}/users/${uid}/notifications/settings`,
+                        fieldTransforms: [{
+                            fieldPath: "tokens",
+                            removeAllFromArray: { values: tokens.map((t) => ({ stringValue: t })) }
+                        }]
+                    }
+                }]
+            })
+        });
+    } catch { /* riproveremo alla prossima notifica */ }
+}
+
+// --- Testo delle notifiche ---
+
+const MONTHS = ["gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto", "settembre", "ottobre", "novembre", "dicembre"];
+const WEEKDAYS = ["domenica", "lunedì", "martedì", "mercoledì", "giovedì", "venerdì", "sabato"];
+
+function italianDate(ymd) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd || "");
+    if (!m) return "";
+    const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+    return `${WEEKDAYS[d.getUTCDay()]} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`;
+}
+
+const shorten = (text, max) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
+
+function notificationText(kinds, { proposerName, movie, eventDate, eventTime, startDate, club }) {
+    const when = eventDate ? `${italianDate(eventDate)}${/^\d{2}:\d{2}$/.test(eventTime || "") ? ` alle ${eventTime}` : ""}` : "";
+    const week = startDate ? `settimana del ${italianDate(startDate).replace(/^\S+ /, "")}` : "";
+    if (kinds.includes("film") && movie) {
+        return { title: `🎬 ${proposerName} propone «${movie}»`, body: [when || week, club].filter(Boolean).join(" · ") };
+    }
+    if (kinds.includes("date") && when) {
+        return { title: `📅 Serata di ${proposerName}: ${when}`, body: [movie ? `«${movie}»` : "", club].filter(Boolean).join(" · ") };
+    }
+    return { title: `⭐ «${movie}» segnato come visto`, body: ["Vai a dare il tuo voto", club].filter(Boolean).join(" · ") };
+}
+
+// --- Invio con Firebase Cloud Messaging (HTTP v1) ---
+
+async function sendPush(env, token, pushToken, data) {
+    try {
+        const response = await fetch(`https://fcm.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/messages:send`, {
+            method: "POST",
+            headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+            body: JSON.stringify({
+                message: {
+                    token: pushToken,
+                    webpush: { headers: { TTL: "86400", Urgency: "normal" }, data }
+                }
+            })
+        });
+        if (response.ok) return "sent";
+        // Token scaduto o non più registrato: va tolto. Un 400 conta solo se parla del token.
+        if (response.status === 404) return "invalid";
+        if (response.status === 400) {
+            const err = await response.json().catch(() => null);
+            if (/registration token/i.test(err?.error?.message || "")) return "invalid";
+        }
+        return "failed";
+    } catch {
+        return "failed";
+    }
+}
+
+function validateNotifyInput(body) {
+    if (!body || typeof body !== "object" || Array.isArray(body)) return null;
+    const { roomId, weekId, kinds } = body;
+    if (typeof roomId !== "string" || !SAFE_ID.test(roomId)) return null;
+    if (typeof weekId !== "string" || !SAFE_ID.test(weekId)) return null;
+    if (!Array.isArray(kinds) || kinds.length === 0 || kinds.length > 3
+        || kinds.some((k) => !NOTIFY_KINDS.includes(k))) return null;
+    return { roomId, weekId, kinds: [...new Set(kinds)] };
+}
+
+async function notify(user, request, env, ctx, cors) {
+    if (!env.QUOTA || !env.FIREBASE_SERVICE_ACCOUNT) {
+        console.error("Mancano QUOTA o FIREBASE_SERVICE_ACCOUNT: le notifiche non sono configurate");
+        throw new HttpError(502, "upstream");
+    }
+    let body;
+    try {
+        body = await request.json();
+    } catch {
+        throw new HttpError(400, "bad_request");
+    }
+    const input = validateNotifyInput(body);
+    if (!input) throw new HttpError(400, "bad_request");
+
+    // Freno contro chi salva a raffica.
+    const countKey = `notify-count:${user.uid}:${new Date().toISOString().slice(0, 10)}`;
+    const count = Number.parseInt((await env.QUOTA.get(countKey)) || "0", 10) || 0;
+    if (count >= NOTIFY_DAILY_LIMIT) throw new HttpError(429, "rate_limited");
+
+    const token = await googleAccessToken(env);
+    const roomPath = `rooms/${input.roomId}`;
+    const weekPath = `rooms/${input.roomId}/weeks/${input.weekId}`;
+    const first = await fsBatchGet(env, token, [roomPath, weekPath]);
+    const room = first[roomPath];
+    const week = first[weekPath];
+    if (!room || !week) throw new HttpError(404, "not_found");
+    const members = Array.isArray(room.members) ? room.members.filter((m) => typeof m === "string" && SAFE_ID.test(m)) : [];
+    if (!members.includes(user.uid)) throw new HttpError(403, "forbidden");
+
+    // Cosa è cambiato davvero rispetto all'ultima notifica di questa settimana.
+    const current = {
+        movieTitle: typeof week.movieTitle === "string" ? week.movieTitle.trim() : "",
+        eventDate: typeof week.eventDate === "string" ? week.eventDate : "",
+        eventTime: typeof week.eventTime === "string" ? week.eventTime : "",
+        status: typeof week.status === "string" ? week.status : ""
+    };
+    const snapshotKey = `notify-week:${input.roomId}:${input.weekId}`;
+    let previous = null;
+    try { previous = JSON.parse((await env.QUOTA.get(snapshotKey)) || "null"); } catch { previous = null; }
+    const changed = [];
+    if (input.kinds.includes("film") && current.movieTitle && (!previous || previous.movieTitle !== current.movieTitle)) changed.push("film");
+    if (input.kinds.includes("date") && current.eventDate
+        && (!previous || previous.eventDate !== current.eventDate || previous.eventTime !== current.eventTime)) changed.push("date");
+    if (input.kinds.includes("seen") && current.status === "visto" && current.movieTitle
+        && (!previous || previous.status !== "visto")) changed.push("seen");
+    await env.QUOTA.put(snapshotKey, JSON.stringify(current), { expirationTtl: NOTIFY_SNAPSHOT_TTL });
+    if (!changed.length) return json({ sent: 0 }, 200, cors);
+    await env.QUOTA.put(countKey, String(count + 1), { expirationTtl: QUOTA_TTL });
+
+    // Nomi e impostazioni di tutti in una sola lettura.
+    const recipients = members.filter((m) => m !== user.uid);
+    const proposerUid = typeof week.proposerUid === "string" && SAFE_ID.test(week.proposerUid) ? week.proposerUid : user.uid;
+    const paths = [`users/${proposerUid}`, ...recipients.map((uid) => `users/${uid}/notifications/settings`)];
+    const docs = recipients.length ? await fsBatchGet(env, token, [...new Set(paths)]) : {};
+    const proposerName = cleanText(docs[`users/${proposerUid}`]?.name, 40) || "Qualcuno";
+    const club = cleanText(room.clubName, 60);
+    const movie = shorten(current.movieTitle, 80);
+
+    const jobs = [];
+    for (const uid of recipients) {
+        const settings = docs[`users/${uid}/notifications/settings`] || {};
+        const wanted = changed.filter((k) => (typeof settings[k] === "boolean" ? settings[k] : NOTIFY_DEFAULTS[k]));
+        const tokens = Array.isArray(settings.tokens) ? settings.tokens.filter((t) => typeof t === "string" && t.length < 4096).slice(0, 10) : [];
+        if (!wanted.length || !tokens.length) continue;
+        const text = notificationText(wanted, { proposerName, movie, eventDate: current.eventDate, eventTime: current.eventTime, startDate: week.startDate, club });
+        const data = { title: text.title, body: text.body, tag: `week-${input.weekId}`, roomId: input.roomId };
+        for (const t of tokens) jobs.push({ uid, pushToken: t, data });
+    }
+
+    const results = await Promise.all(jobs.slice(0, MAX_PUSH_PER_REQUEST).map(async (job) => ({
+        ...job, outcome: await sendPush(env, token, job.pushToken, job.data)
+    })));
+    const invalidByUser = new Map();
+    for (const r of results) {
+        if (r.outcome === "invalid") invalidByUser.set(r.uid, [...(invalidByUser.get(r.uid) || []), r.pushToken]);
+    }
+    const cleanup = Promise.all([...invalidByUser].map(([uid, list]) => fsRemoveTokens(env, token, uid, list)));
+    if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(cleanup);
+    else await cleanup;
+
+    return json({ sent: results.filter((r) => r.outcome === "sent").length }, 200, cors);
 }

@@ -396,6 +396,18 @@
                     <p class="text-[11px] text-zinc-500">Ti arriva un link sulla nuova email: l'email cambia solo quando lo apri. Poi accedi con quella nuova.</p>
                 </form>
             </div>
+            <div id="notify-box" class="space-y-2.5 border-t border-zinc-800 pt-4">
+                <h4 class="flex items-center gap-1.5 text-sm font-bold text-white"><span aria-hidden="true">🔔</span> Notifiche</h4>
+                <p id="notify-status" aria-live="polite" class="text-[11px] leading-relaxed text-zinc-400">...</p>
+                <button type="button" id="notify-toggle" data-action="notify-toggle" hidden class="btn-secondary w-full py-2.5">Attiva su questo dispositivo</button>
+                <fieldset class="space-y-1.5">
+                    <legend class="mb-1 text-[11px] text-zinc-400">Avvisami quando, nelle mie stanze:</legend>
+                    <label class="flex min-h-9 cursor-pointer items-center gap-2.5 text-xs text-zinc-200"><input type="checkbox" data-notify="film" class="h-4 w-4 accent-amber-500"> qualcuno propone o cambia il film</label>
+                    <label class="flex min-h-9 cursor-pointer items-center gap-2.5 text-xs text-zinc-200"><input type="checkbox" data-notify="date" class="h-4 w-4 accent-amber-500"> viene fissata o spostata la data della serata</label>
+                    <label class="flex min-h-9 cursor-pointer items-center gap-2.5 text-xs text-zinc-200"><input type="checkbox" data-notify="seen" class="h-4 w-4 accent-amber-500"> un film è segnato Visto (per andare a votare)</label>
+                </fieldset>
+                <p class="text-[11px] text-zinc-500">Le scelte valgono per tutti i tuoi dispositivi. Le modifiche fatte da te non ti mandano notifiche.</p>
+            </div>
             <div class="grid grid-cols-2 gap-2 border-t border-zinc-800 pt-4">
                 <button type="button" data-action="send-password-reset" class="btn-secondary py-2.5">Cambia password</button>
                 <button type="button" data-action="logout" class="rounded-xl border border-rose-800/50 bg-rose-950/60 py-2.5 text-xs font-semibold text-rose-400 transition hover:bg-rose-900/70">Esci</button>

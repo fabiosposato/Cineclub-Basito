@@ -76,6 +76,28 @@ Limiti gratuiti: l'IA ha 10.000 "neuroni" al giorno per tutto l'account. Quando 
 descrizione rispondono "esauriti per oggi" fino all'una di notte (mezzanotte UTC); non si paga nulla. KV ne concede
 1.000 scritture al giorno: ogni consiglio ne usa una (due se qualcosa va storto e il consiglio viene restituito).
 
+## 3c. Notifiche push
+
+Servono perché i membri ricevano sul telefono un avviso quando qualcuno propone un film, fissa la data o segna
+un film come visto. Senza, il resto funziona e nel profilo le notifiche risultano "non ancora attive".
+
+1. **Chiave pubblica per le notifiche (VAPID).** Firebase Console → ⚙️ **Impostazioni progetto** → scheda
+   **Cloud Messaging** → sezione **Configurazione web** / **Certificati web push** → **Genera coppia di chiavi**.
+   Copia la chiave che compare (una stringa lunga che inizia di solito con `B`) e scrivila tra le virgolette di
+   `VAPID_KEY` in `js/firebase-config.js`. Non è un segreto: si può anche mandare in chat.
+   Nella stessa scheda controlla che **API Firebase Cloud Messaging (V1)** risulti **abilitata**.
+2. **Account di servizio (questo invece è un segreto).** Firebase Console → ⚙️ **Impostazioni progetto** → scheda
+   **Account di servizio** → **Genera nuova chiave privata** → conferma. Si scarica un file `.json`.
+   - Apri il file con un editor di testo e copia **tutto** il contenuto.
+   - Su Cloudflare, pagina del Worker → **Settings** → **Variables and Secrets** → **Add** → tipo **Secret**,
+     nome `FIREBASE_SERVICE_ACCOUNT`, valore: il contenuto del file. Salva e Deploy.
+   - Poi **cancella il file scaricato** (o tienilo in un posto sicuro). Mai nel repo, mai in chat: chi ha quel file
+     può leggere e modificare tutto il database.
+3. Il collegamento `QUOTA` (punto 3b) serve anche qui: il Worker ci ricorda l'ultima versione notificata di ogni
+   settimana, così chi risalva senza cambiare nulla non manda notifiche doppie.
+
+Se le notifiche non arrivano, nei registri del Worker (Observability) cerca "account di servizio" o "Firestore".
+
 ## 4. Copia l'indirizzo nel Cineclub
 
 1. In alto nella pagina del Worker trovi l'indirizzo pubblico, del tipo `https://cineclub.cineclub-fabio.workers.dev`.

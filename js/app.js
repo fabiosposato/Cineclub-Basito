@@ -36,6 +36,7 @@ import {
     Timestamp
 } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 import { firebaseConfig, SUPER_ADMIN_EMAIL, LEGACY_ROOM_ID, EMULATORS } from "./firebase-config.js";
+import { initNotifiche, watchNotificationSettings, stopNotificationSettings, renderNotifyBox, changedKinds, notifyOthers, notificheActions } from "./notifiche.js";
 import { initConsigliami, renderConsigliami, renderSuggestBox, renderSavedSuggestions, clearSuggestResults, consigliamiActions } from "./consigliami.js";
 import { initTmdb, tmdbActions, setMovieField, readMovieField, movieFieldReady, weekMovieHtml, thumbHtml } from "./tmdb.js";
 
@@ -130,6 +131,7 @@ function stopRoomListeners() {
 }
 
 function stopAllListeners() {
+    stopNotificationSettings();
     Object.keys(unsub).forEach(stopListener);
     Object.keys(nameUnsubs).forEach((u) => {
         nameUnsubs[u]();
@@ -646,6 +648,7 @@ onAuthStateChanged(auth, (user) => {
     subscribeMe();
     subscribeRooms();
     subscribeSavedSuggestions();
+    watchNotificationSettings();
     if (isSuperAdmin()) subscribeAllUsers();
 });
 
@@ -1399,9 +1402,12 @@ async function saveWeek() {
     if (canManage() && $("edit-week-proposer").value) update.proposerUid = $("edit-week-proposer").value;
 
     closeModal("edit-week-modal");
+    const kinds = changedKinds(week, update);
+    const roomId = state.roomId;
     try {
-        await updateDoc(doc(roomCol(state.roomId, "weeks"), id), update);
+        await updateDoc(doc(roomCol(roomId, "weeks"), id), update);
         showToast("Settimana aggiornata!");
+        notifyOthers(roomId, id, kinds);
     } catch (err) {
         console.error(err);
         showToast("Salvataggio non riuscito: controlla la connessione.");
@@ -1575,6 +1581,7 @@ async function deleteVote(weekId, voterUid) {
 async function markSeen(weekId) {
     try {
         await updateDoc(doc(roomCol(state.roomId, "weeks"), weekId), { status: "visto", updatedAt: serverTimestamp(), updatedBy: uid() });
+        notifyOthers(state.roomId, weekId, ["seen"]);
         showToast("Segnato come visto: ora si vota!");
     } catch (err) {
         console.error(err);
@@ -1603,6 +1610,7 @@ function openProfile() {
     $("email-password").value = "";
     showError("email-error", "");
     showError("profile-error", "");
+    renderNotifyBox();
     openModal("profile-modal");
 }
 
@@ -2134,7 +2142,8 @@ const actions = {
     "clear-future-weeks": () => clearFutureWeeks(),
     "add-past-week": () => addPastWeek(),
     ...tmdbActions,
-    ...consigliamiActions
+    ...consigliamiActions,
+    ...notificheActions
 };
 
 document.addEventListener("click", (e) => {
@@ -2282,6 +2291,12 @@ initTmdb({
     getWeek: (weekId) => state.weeks.find((w) => w.id === weekId) || null,
     openModal,
     closeModal
+});
+initNotifiche({
+    app: firebaseApp,
+    db,
+    getUid: () => uid(),
+    showToast: (text) => showToast(text)
 });
 initConsigliami({
     getState: () => (room() && state.user

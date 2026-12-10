@@ -704,3 +704,157 @@ test("/suggest: senza binding AI o QUOTA -> upstream, senza contare", async () =
     const res = await post("/suggest", { text: TEXT }, { token: await signToken(), e: { ...env } });
     assert.equal(res.status, 502);
 });
+
+// --- POST /notify -----------------------------------------------------------------
+
+const saKeys = await crypto.subtle.generateKey(
+    { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" }, true, ["sign", "verify"]
+);
+const saPem = `-----BEGIN PRIVATE KEY-----\n${Buffer.from(await crypto.subtle.exportKey("pkcs8", saKeys.privateKey)).toString("base64").match(/.{1,64}/g).join("\n")}\n-----END PRIVATE KEY-----\n`;
+const SERVICE_ACCOUNT = JSON.stringify({ type: "service_account", client_email: "notifiche@cineclub-basito.iam.gserviceaccount.com", private_key: saPem });
+
+const FS = `projects/${PROJECT}/databases/(default)/documents`;
+const fsStr = (v) => ({ stringValue: v });
+function fsDoc(path, fields) {
+    const enc = (v) => (Array.isArray(v) ? { arrayValue: { values: v.map(enc) } } : typeof v === "boolean" ? { booleanValue: v } : fsStr(v));
+    return { found: { name: `${FS}/${path}`, fields: Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, enc(v)])) } };
+}
+
+let fsData;
+let pushes;
+let removed;
+let oauthCalls;
+function setupNotify() {
+    pushes = []; removed = []; oauthCalls = 0;
+    fsData = {
+        "rooms/r1": { clubName: "Amici", members: ["utente-123", "marco", "giulia", "luca"] },
+        "rooms/r1/weeks/w1": { startDate: "2026-12-14", proposerUid: "utente-123", movieTitle: "Dune", eventDate: "2026-12-17", eventTime: "21:00", status: "in_programma" },
+        "users/utente-123": { name: "Fabio" },
+        "users/marco/notifications/settings": { film: true, date: true, seen: false, tokens: ["tok-marco-1", "tok-marco-2"] },
+        "users/giulia/notifications/settings": { film: false, date: true, seen: true, tokens: ["tok-giulia"] }
+        // luca: nessuna impostazione, nessun token
+    };
+}
+
+const realFetch = globalThis.fetch;
+globalThis.fetch = async (input, init = {}) => {
+    const url = typeof input === "string" ? input : input.url;
+    if (url === "https://oauth2.googleapis.com/token") {
+        oauthCalls++;
+        const form = new URLSearchParams(init.body);
+        const [h, p, sig] = form.get("assertion").split(".");
+        const ok = await crypto.subtle.verify("RSASSA-PKCS1-v1_5", saKeys.publicKey, Buffer.from(sig, "base64url"), enc.encode(`${h}.${p}`));
+        if (!ok) return jsonResponse({ error: "invalid_grant" }, 400);
+        const claims2 = JSON.parse(Buffer.from(p, "base64url"));
+        assert.match(claims2.scope, /datastore/);
+        assert.match(claims2.scope, /firebase\.messaging/);
+        return jsonResponse({ access_token: "google-access", expires_in: 3600 });
+    }
+    if (url.endsWith(":batchGet")) {
+        assert.equal(init.headers.Authorization, "Bearer google-access");
+        const { documents } = JSON.parse(init.body);
+        return jsonResponse(documents.map((name) => {
+            const path = name.slice(FS.length + 1);
+            return fsData[path] ? fsDoc(path, fsData[path]) : { missing: name };
+        }));
+    }
+    if (url.endsWith(":commit")) {
+        removed.push(JSON.parse(init.body).writes[0].transform);
+        return jsonResponse({});
+    }
+    if (url.startsWith("https://fcm.googleapis.com/")) {
+        const msg = JSON.parse(init.body).message;
+        pushes.push(msg);
+        if (msg.token === "tok-marco-2") return jsonResponse({ error: { status: "NOT_FOUND", message: "Requested entity was not found." } }, 404);
+        return jsonResponse({ name: "projects/x/messages/1" });
+    }
+    return realFetch(input, init);
+};
+
+function notifyEnv(extra = {}) {
+    return { ...env, QUOTA: makeKv(), FIREBASE_SERVICE_ACCOUNT: SERVICE_ACCOUNT, ...extra };
+}
+
+test("/notify: film e data nuovi -> notifica a chi li vuole, mai a chi ha salvato", async () => {
+    setupNotify();
+    const e = notifyEnv();
+    const res = await post("/notify", { roomId: "r1", weekId: "w1", kinds: ["film", "date"] }, { token: await signToken(), e });
+    assert.equal(res.status, 200);
+    const byToken = Object.fromEntries(pushes.map((m) => [m.token, m.webpush.data]));
+    assert.deepEqual(Object.keys(byToken).sort(), ["tok-giulia", "tok-marco-1", "tok-marco-2"]);
+    assert.equal(byToken["tok-marco-1"].title, "🎬 Fabio propone «Dune»");
+    assert.equal(byToken["tok-marco-1"].body, "giovedì 17 dicembre alle 21:00 · Amici");
+    assert.equal(byToken["tok-giulia"].title, "📅 Serata di Fabio: giovedì 17 dicembre alle 21:00", "Giulia non vuole i film, solo le date");
+    assert.equal(byToken["tok-giulia"].tag, "week-w1");
+    assert.equal(res.body.sent, 2, "il token scaduto non conta");
+    assert.equal(removed.length, 1, "token scaduto tolto");
+    assert.match(removed[0].document, /users\/marco\/notifications\/settings$/);
+    assert.deepEqual(removed[0].fieldTransforms[0].removeAllFromArray.values, [{ stringValue: "tok-marco-2" }]);
+});
+
+test("/notify: risalvare senza cambiare nulla non manda niente; cambiare l'ora sì", async () => {
+    setupNotify();
+    const e = notifyEnv();
+    const token = await signToken();
+    await post("/notify", { roomId: "r1", weekId: "w1", kinds: ["film", "date"] }, { token, e });
+    pushes = [];
+    const again = await post("/notify", { roomId: "r1", weekId: "w1", kinds: ["film", "date"] }, { token, e });
+    assert.equal(again.body.sent, 0);
+    assert.equal(pushes.length, 0);
+    fsData["rooms/r1/weeks/w1"].eventTime = "21:30";
+    await post("/notify", { roomId: "r1", weekId: "w1", kinds: ["film", "date"] }, { token, e });
+    assert.ok(pushes.length > 0);
+    assert.ok(pushes.every((m) => m.webpush.data.title.startsWith("📅")), "solo la data è cambiata");
+    assert.equal(oauthCalls, 1, "token Google riusato");
+});
+
+test("/notify: il sito non può inventare cambiamenti (film vuoto, non visto)", async () => {
+    setupNotify();
+    fsData["rooms/r1/weeks/w1"] = { ...fsData["rooms/r1/weeks/w1"], movieTitle: "", eventDate: "" };
+    const res = await post("/notify", { roomId: "r1", weekId: "w1", kinds: ["film", "date", "seen"] }, { token: await signToken(), e: notifyEnv() });
+    assert.equal(res.body.sent, 0);
+    assert.equal(pushes.length, 0);
+});
+
+test("/notify: visto -> solo a chi vuole quella notifica", async () => {
+    setupNotify();
+    fsData["rooms/r1/weeks/w1"].status = "visto";
+    const res = await post("/notify", { roomId: "r1", weekId: "w1", kinds: ["seen"] }, { token: await signToken(), e: notifyEnv() });
+    assert.deepEqual(pushes.map((m) => m.token), ["tok-giulia"]);
+    assert.equal(pushes[0].webpush.data.title, "⭐ «Dune» segnato come visto");
+    assert.equal(res.body.sent, 1);
+});
+
+test("/notify: chi non è membro della stanza riceve 403 e non parte niente", async () => {
+    setupNotify();
+    const res = await post("/notify", { roomId: "r1", weekId: "w1", kinds: ["film"] }, { token: await signToken(claims({ sub: "estraneo" })), e: notifyEnv() });
+    assert.equal(res.status, 403);
+    assert.equal(pushes.length, 0);
+});
+
+test("/notify: stanza o settimana inesistenti 404; input non valido 400; senza token 401", async () => {
+    setupNotify();
+    const token = await signToken();
+    const e = notifyEnv();
+    assert.equal((await post("/notify", { roomId: "r9", weekId: "w1", kinds: ["film"] }, { token, e })).status, 404);
+    for (const b of [{ roomId: "r1/../x", weekId: "w1", kinds: ["film"] }, { roomId: "r1", weekId: "w1", kinds: [] },
+        { roomId: "r1", weekId: "w1", kinds: ["voti"] }, { roomId: "r1", weekId: "", kinds: ["film"] }, []]) {
+        assert.equal((await post("/notify", b, { token, e })).status, 400, JSON.stringify(b));
+    }
+    assert.equal((await post("/notify", { roomId: "r1", weekId: "w1", kinds: ["film"] }, { e })).status, 401);
+});
+
+test("/notify: massimo 40 al giorno per utente, poi 429", async () => {
+    setupNotify();
+    const e = notifyEnv();
+    e.QUOTA.store.set(`notify-count:utente-123:${new Date().toISOString().slice(0, 10)}`, "40");
+    const res = await post("/notify", { roomId: "r1", weekId: "w1", kinds: ["film"] }, { token: await signToken(), e });
+    assert.equal(res.status, 429);
+    assert.equal(pushes.length, 0);
+});
+
+test("/notify: senza account di servizio -> upstream", async () => {
+    setupNotify();
+    const res = await post("/notify", { roomId: "r1", weekId: "w1", kinds: ["film"] }, { token: await signToken(), e: { ...env, QUOTA: makeKv() } });
+    assert.equal(res.status, 502);
+});

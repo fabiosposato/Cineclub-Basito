@@ -32,6 +32,10 @@ statico e gira su GitHub Pages: https://fabiosposato.github.io/Cineclub-Basito/
   I film trovati si salvano sull'account (si ritrovano su ogni dispositivo) e restano finché non li togli con ✕;
   quelli già in calendario nella stanza aperta hanno l'etichetta "Già in calendario". Le ricerche nuove non
   ripropongono film già salvati.
+- **Notifiche.** Dal profilo ognuno attiva le notifiche sui suoi dispositivi e sceglie quando riceverle: film
+  proposto o cambiato, data della serata fissata o spostata, film segnato Visto. Arrivano a tutti i membri della
+  stanza tranne chi ha fatto la modifica, e solo per modifiche vere (risalvare uguale non manda nulla). Su iPhone
+  funzionano solo con il Cineclub aggiunto alla schermata Home.
 - **Voti.** Quando il film è segnato *Visto ✓* ognuno dà il suo voto da 1 a 10 (anche mezzi punti) con un commento
   facoltativo. Il voto si può cambiare o rimuovere. Un voto per persona per film.
 - **Classifica.** Media voti per film, podio, miglior curatore (media dei film proposti) e qualche statistica
@@ -130,6 +134,7 @@ js/app.js             tutta la logica (accesso, stanze, username, calendario, vo
 js/tmdb.js            ricerca dei film, copertine e scheda film (parla con il servizio Cloudflare)
 js/consigliami.js     scheda Consigliami, blocco "Per te"
 js/consigli-logica.js logica pura dei consigli: titoli normalizzati, film che sbloccano, esclusioni
+js/notifiche.js       notifiche push: attivazione per dispositivo, scelte, richiesta di invio dopo un salvataggio
 js/firebase-config.js config Firebase, email del super admin, stanza originale, emulatori, WORKER_URL
 css/input.css         sorgente Tailwind (tema e componenti)
 css/app.css           CSS compilato, quello che carica la pagina (non modificarlo a mano)
@@ -152,6 +157,8 @@ users/{uid}                           username (name) e username minuscolo (name
 usernames/{username minuscolo}        uid del proprietario: garantisce che ogni username sia unico
 users/{uid}/savedSuggestions/{tmdbId} consigli con descrizione salvati (titolo, anno, copertina, generi,
                                       motivo, descrizione d'origine): li vede e li toglie solo il proprietario
+users/{uid}/notifications/settings    notifiche: film, date, seen (scelte) e tokens (dispositivi, massimo 10);
+                                      solo il proprietario
 rooms/{stanza}                        clubName, members [ordine dei turni], admins [subadmin]
 rooms/{stanza}/profiles/{uid}         prova d'ingresso con l'invito (nei profili vecchi anche il nome di allora)
 rooms/{stanza}/invites/{codice}       inviti (scadenza, revocato, nome della stanza)
@@ -216,12 +223,14 @@ Configurazione del Worker (nomi esatti, pannello Cloudflare):
 | Text | `AI_MODEL` | modello Workers AI scelto con [`worker/prove-ia.md`](worker/prove-ia.md) |
 | Text | `DAILY_AI_LIMIT` | `3` |
 | Binding Workers AI | `AI` | |
-| Binding KV | `QUOTA` | namespace `cineclub-quota` (contatori giornalieri) |
+| Binding KV | `QUOTA` | namespace `cineclub-quota` (contatori giornalieri, ultime notifiche) |
+| Secret | `FIREBASE_SERVICE_ACCOUNT` | JSON dell'account di servizio Firebase (solo per le notifiche) |
 
 Endpoint: `GET /` (prova, senza accesso), `GET /search?q=` (massimo 8 film), `GET /movie/:id` (dettagli),
 `GET /recommendations?ids=1,2,3` (massimo 5 id: i consigliati di TMDB per quei film; prima quelli consigliati
 da più film, poi a turno da ciascun film, senza guardare i voti; massimo 20), `POST /suggest` (descrizione in
-testo → IA → TMDB → 3 film; conta nel limite di 3 al giorno). Gli errori sono JSON `{ "error": codice }`. La guida passo per passo è in
+testo → IA → TMDB → 3 film; conta nel limite di 3 al giorno), `POST /notify` (dopo un salvataggio: avvisa gli
+altri membri). Gli errori sono JSON `{ "error": codice }`. La guida passo per passo è in
 [`worker/GUIDA-CLOUDFLARE.md`](worker/GUIDA-CLOUDFLARE.md). Quando `worker/index.js` cambia, va incollato di nuovo
 nell'editor di Cloudflare.
 
@@ -237,6 +246,13 @@ motivo di ogni consiglio ("Thriller, parola chiave noir, voto 7,4") si costruisc
 sull'account in `users/{uid}/savedSuggestions` (unica eccezione al "niente risposte di TMDB su Firestore": pochi
 campi, scelti dall'utente). Il limite giornaliero
 si conta in KV con la chiave `ai:<uid>:<giorno UTC>`; se l'IA o TMDB falliscono, il consiglio viene restituito.
+
+Notifiche: dopo un salvataggio il sito chiama `POST /notify` con stanza, settimana e cosa pensa sia cambiato. Il
+Worker non si fida: con l'account di servizio legge stanza e settimana da Firestore, controlla che chi chiama sia
+membro, confronta con l'ultima versione notificata (KV `notify-week:<stanza>:<settimana>`) e manda solo i
+cambiamenti veri, con Firebase Cloud Messaging, a chi li ha scelti. I token scaduti si tolgono da soli. Al massimo
+40 salvataggi con notifica al giorno per utente. Il testo della notifica si costruisce dai dati di Firestore,
+mai da quello che manda il sito. La chiave pubblica per le notifiche è `VAPID_KEY` in `js/firebase-config.js`.
 
 ---
 
@@ -281,7 +297,7 @@ tailwindcss -i css/input.css -o css/app.css --minify
 
 ### Pubblicare una nuova versione
 1. Se hai cambiato classi, rigenera `css/app.css`.
-2. In `sw.js` aumenta `VERSION` (per esempio da `cineclub-v8` a `cineclub-v9`): così telefoni e browser scaricano i
+2. In `sw.js` aumenta `VERSION` (per esempio da `cineclub-v9` a `cineclub-v10`): così telefoni e browser scaricano i
    file nuovi invece di tenere quelli in cache.
 3. Se hai cambiato `firestore.rules`, ripubblicale (vedi sopra). Se app e regole cambiano insieme, pubblica le regole
    nello stesso momento in cui pubblichi l'app.

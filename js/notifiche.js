@@ -1,0 +1,187 @@
+// Notifiche push del Cineclub.
+//
+// Ogni utente sceglie quali notifiche ricevere (film proposto, data fissata, film visto) e su quali
+// dispositivi. Tutto sta in users/{uid}/notifications/settings: le tre scelte e i token dei
+// dispositivi (massimo 10). Quando qualcuno salva una settimana, il sito chiede al servizio
+// Cloudflare (POST /notify) di avvisare gli altri membri: è il servizio a controllare cosa è cambiato
+// davvero e a mandare le notifiche con Firebase Cloud Messaging.
+import { doc, getDoc, setDoc, onSnapshot, serverTimestamp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+import { VAPID_KEY } from "./firebase-config.js";
+import { api, searchEnabled } from "./tmdb.js";
+
+const KINDS = ["film", "date", "seen"];
+const DEFAULTS = { film: true, date: true, seen: false };
+const MAX_TOKENS = 10;
+const LOCAL_TOKEN = "cineclub_push_token";
+
+let ctx = { app: null, db: null, getUid: () => null, showToast: () => {} };
+let settings = null;          // dati del documento, o null se non esiste
+let unsubSettings = null;
+let busy = false;
+
+const $ = (id) => document.getElementById(id);
+
+// La libreria di Firebase per le notifiche si scarica solo quando serve (apertura del profilo).
+let messagingModule = null;
+const fcm = () => (messagingModule ||= import("https://www.gstatic.com/firebasejs/11.6.1/firebase-messaging.js"));
+
+export function initNotifiche(options) {
+    ctx = { ...ctx, ...options };
+    document.querySelectorAll("[data-notify]").forEach((box) => {
+        box.addEventListener("change", () => savePreference(box.dataset.notify, box.checked));
+    });
+}
+
+const settingsRef = () => doc(ctx.db, "users", ctx.getUid(), "notifications", "settings");
+
+// Chiamata dopo il login: tiene aggiornate le scelte (anche se cambiate da un altro dispositivo).
+export function watchNotificationSettings() {
+    stopNotificationSettings();
+    if (!ctx.getUid()) return;
+    unsubSettings = onSnapshot(settingsRef(), (snap) => {
+        settings = snap.exists() ? snap.data() : null;
+        renderNotifyBox();
+    }, () => { /* senza permesso o offline: il riquadro resta com'è */ });
+}
+
+export function stopNotificationSettings() {
+    if (unsubSettings) unsubSettings();
+    unsubSettings = null;
+    settings = null;
+}
+
+const prefOf = (kind) => (typeof settings?.[kind] === "boolean" ? settings[kind] : DEFAULTS[kind]);
+const localToken = () => { try { return localStorage.getItem(LOCAL_TOKEN) || ""; } catch { return ""; } };
+const setLocalToken = (t) => { try { t ? localStorage.setItem(LOCAL_TOKEN, t) : localStorage.removeItem(LOCAL_TOKEN); } catch { /* niente */ } };
+
+const isIos = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const isStandalone = () => window.matchMedia?.("(display-mode: standalone)").matches || navigator.standalone === true;
+
+function enabledHere() {
+    const t = localToken();
+    return !!t && Array.isArray(settings?.tokens) && settings.tokens.includes(t)
+        && typeof Notification !== "undefined" && Notification.permission === "granted";
+}
+
+async function supportStatus() {
+    if (!VAPID_KEY || !searchEnabled()) return { ok: false, text: "Le notifiche non sono ancora attive." };
+    if (isIos() && !isStandalone()) {
+        return { ok: false, text: "Su iPhone le notifiche funzionano solo dall'app installata: tocca Condividi → Aggiungi alla schermata Home, poi apri il Cineclub da lì." };
+    }
+    let supported = false;
+    try { supported = "serviceWorker" in navigator && typeof Notification !== "undefined" && await (await fcm()).isSupported(); } catch { supported = false; }
+    if (!supported) return { ok: false, text: "Questo browser non supporta le notifiche." };
+    if (Notification.permission === "denied") {
+        return { ok: false, text: "Hai bloccato le notifiche per il Cineclub: riattivale dalle impostazioni del browser o del telefono." };
+    }
+    return { ok: true, text: "" };
+}
+
+export async function renderNotifyBox() {
+    const status = $("notify-status");
+    const button = $("notify-toggle");
+    if (!status || !button) return;
+    KINDS.forEach((k) => {
+        const box = document.querySelector(`[data-notify="${k}"]`);
+        if (box) box.checked = prefOf(k);
+    });
+    const support = await supportStatus();
+    if (busy) return;
+    if (!support.ok) {
+        status.textContent = support.text;
+        button.hidden = true;
+        return;
+    }
+    button.hidden = false;
+    button.disabled = false;
+    if (enabledHere()) {
+        status.textContent = "✅ Attive su questo dispositivo.";
+        button.textContent = "Disattiva su questo dispositivo";
+    } else {
+        status.textContent = "Spente su questo dispositivo.";
+        button.textContent = "Attiva su questo dispositivo";
+    }
+}
+
+async function savePreference(kind, value) {
+    try {
+        await setDoc(settingsRef(), { [kind]: value, updatedAt: serverTimestamp() }, { merge: true });
+    } catch {
+        ctx.showToast("Non sono riuscito a salvare la scelta. Riprova.");
+        renderNotifyBox();
+    }
+}
+
+async function currentTokens() {
+    const snap = await getDoc(settingsRef());
+    const tokens = snap.exists() && Array.isArray(snap.data().tokens) ? snap.data().tokens : [];
+    return tokens.filter((t) => typeof t === "string");
+}
+
+async function enable() {
+    const permission = await Notification.requestPermission();
+    if (permission !== "granted") {
+        ctx.showToast("Senza il permesso del browser le notifiche non possono arrivare.");
+        return;
+    }
+    const registration = await navigator.serviceWorker.ready;
+    const { getMessaging, getToken } = await fcm();
+    const token = await getToken(getMessaging(ctx.app), { vapidKey: VAPID_KEY, serviceWorkerRegistration: registration });
+    if (!token) throw new Error("token vuoto");
+    // Il token di questo dispositivo in fondo; i più vecchi escono se sono più di 10.
+    const tokens = [...(await currentTokens()).filter((t) => t !== token && t !== localToken()), token].slice(-MAX_TOKENS);
+    const prefs = Object.fromEntries(KINDS.map((k) => [k, prefOf(k)]));
+    await setDoc(settingsRef(), { ...prefs, tokens, updatedAt: serverTimestamp() }, { merge: true });
+    setLocalToken(token);
+    ctx.showToast("Notifiche attive su questo dispositivo 🔔");
+}
+
+async function disable() {
+    const token = localToken();
+    try {
+        const { getMessaging, deleteToken } = await fcm();
+        await deleteToken(getMessaging(ctx.app));
+    } catch { /* il token resta solo da togliere dall'elenco */ }
+    const tokens = (await currentTokens()).filter((t) => t !== token);
+    await setDoc(settingsRef(), { tokens, updatedAt: serverTimestamp() }, { merge: true });
+    setLocalToken("");
+    ctx.showToast("Notifiche spente su questo dispositivo.");
+}
+
+async function toggle() {
+    if (busy) return;
+    busy = true;
+    const button = $("notify-toggle");
+    button.disabled = true;
+    button.textContent = "Un momento...";
+    try {
+        if (enabledHere()) await disable();
+        else await enable();
+    } catch (err) {
+        console.error(err);
+        ctx.showToast("Non sono riuscito ad attivare le notifiche. Riprova tra poco.");
+    } finally {
+        busy = false;
+        renderNotifyBox();
+    }
+}
+
+// Cosa è cambiato in un salvataggio, dal punto di vista delle notifiche.
+export function changedKinds(before, after) {
+    const kinds = [];
+    if (after.movieTitle && after.movieTitle !== (before.movieTitle || "")) kinds.push("film");
+    if (after.eventDate && (after.eventDate !== (before.eventDate || "") || (after.eventTime || "") !== (before.eventTime || ""))) kinds.push("date");
+    if (after.status === "visto" && before.status !== "visto") kinds.push("seen");
+    return kinds;
+}
+
+// Dopo un salvataggio riuscito: il servizio avvisa gli altri. Se non riesce, pazienza: il salvataggio
+// è già fatto e non va disturbato.
+export function notifyOthers(roomId, weekId, kinds) {
+    if (!kinds.length || !searchEnabled() || !navigator.onLine) return;
+    api("/notify", { body: { roomId, weekId, kinds } }).catch(() => {});
+}
+
+export const notificheActions = {
+    "notify-toggle": () => toggle()
+};

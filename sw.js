@@ -1,7 +1,7 @@
 // Service worker: tiene in cache l'interfaccia così l'app si apre subito e resta installabile.
 // I dati non passano da qui: li sincronizza Firestore con la sua cache offline.
 // Quando cambi i file dell'app, aumenta VERSION per far scaricare la versione nuova a tutti.
-const VERSION = "cineclub-v8";
+const VERSION = "cineclub-v9";
 // Copertine dei film: cache a parte, che sopravvive agli aggiornamenti dell'app.
 const POSTER_CACHE = "cineclub-copertine";
 const POSTER_HOST = "image.tmdb.org";
@@ -15,6 +15,7 @@ const APP_SHELL = [
     "./js/tmdb.js",
     "./js/consigliami.js",
     "./js/consigli-logica.js",
+    "./js/notifiche.js",
     "./manifest.json",
     "./icons/icon.svg",
     "./icons/icon-192.png",
@@ -92,3 +93,29 @@ async function trimPosters(cache) {
     if (keys.length <= POSTER_MAX) return;
     await Promise.all(keys.slice(0, keys.length - POSTER_MAX).map((k) => cache.delete(k)));
 }
+
+// Notifiche push (Firebase Cloud Messaging, messaggi con soli dati): le mostra il service worker.
+self.addEventListener("push", (event) => {
+    let payload = {};
+    try { payload = event.data ? event.data.json() : {}; } catch { payload = {}; }
+    const d = payload.data || payload.notification || payload;
+    const title = typeof d.title === "string" && d.title ? d.title : "Cineclub";
+    event.waitUntil(self.registration.showNotification(title, {
+        body: typeof d.body === "string" ? d.body : "",
+        tag: typeof d.tag === "string" ? d.tag : undefined,
+        renotify: !!d.tag,
+        icon: "./icons/icon-192.png",
+        badge: "./icons/icon-192.png",
+        data: { roomId: d.roomId || "" }
+    }));
+});
+
+// Un tocco sulla notifica apre il Cineclub (o lo porta in primo piano se è già aperto).
+self.addEventListener("notificationclick", (event) => {
+    event.notification.close();
+    event.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((list) => {
+        const open = list.find((c) => c.url.startsWith(self.registration.scope));
+        if (open && "focus" in open) return open.focus();
+        return self.clients.openWindow(self.registration.scope);
+    }));
+});
