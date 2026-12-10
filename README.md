@@ -32,6 +32,11 @@ statico e gira su GitHub Pages: https://fabiosposato.github.io/Cineclub-Basito/
   I film trovati si salvano sull'account (si ritrovano su ogni dispositivo) e restano finché non li togli con ✕;
   quelli già in calendario nella stanza aperta hanno l'etichetta "Già in calendario". Le ricerche nuove non
   ripropongono film già salvati.
+- **Date da confermare.** Chi fissa o sposta la data della serata la propone: risulta già "ci sono" e gli altri
+  rispondono **Ci sono / No / Forse** dalla card, dal riquadro che compare aprendo l'app o (su Android e computer)
+  dai pulsanti della notifica. La data si conferma da sola quando i "ci sono" arrivano ad almeno metà dei membri
+  (con 4 membri ne bastano 2); chi gestisce la stanza può confermarla comunque, dalla card o dal modale. Le date
+  già presenti prima di questa funzione valgono come confermate.
 - **Notifiche.** Dal profilo ognuno attiva le notifiche sui suoi dispositivi e sceglie quando riceverle: film
   proposto o cambiato, data della serata fissata o spostata, film segnato Visto. Arrivano a tutti i membri della
   stanza tranne chi ha fatto la modifica, e solo per modifiche vere (risalvare uguale non manda nulla). Su iPhone
@@ -135,6 +140,8 @@ js/tmdb.js            ricerca dei film, copertine e scheda film (parla con il se
 js/consigliami.js     scheda Consigliami, blocco "Per te"
 js/consigli-logica.js logica pura dei consigli: titoli normalizzati, film che sbloccano, esclusioni
 js/notifiche.js       notifiche push: attivazione per dispositivo, scelte, richiesta di invio dopo un salvataggio
+js/serate.js          date da confermare: risposte sulle card, riquadro "Ci sei?", conferma di chi gestisce
+js/serate-logica.js   logica pura delle date da confermare (stato, conteggio, soglia della metà)
 js/firebase-config.js config Firebase, email del super admin, stanza originale, emulatori, WORKER_URL
 css/input.css         sorgente Tailwind (tema e componenti)
 css/app.css           CSS compilato, quello che carica la pagina (non modificarlo a mano)
@@ -149,6 +156,7 @@ worker/test/          test del servizio (node --test)
 worker/GUIDA-CLOUDFLARE.md  come pubblicare il servizio, passo per passo
 test/regole.test.mjs  test delle regole Firestore sui dati TMDB (con l'emulatore)
 test/consigli.test.mjs test della logica dei consigli (node --test)
+test/serate.test.mjs  test della logica delle date da confermare (node --test)
 ```
 
 ### Dati su Firestore
@@ -163,7 +171,9 @@ rooms/{stanza}                        clubName, members [ordine dei turni], admi
 rooms/{stanza}/profiles/{uid}         prova d'ingresso con l'invito (nei profili vecchi anche il nome di allora)
 rooms/{stanza}/invites/{codice}       inviti (scadenza, revocato, nome della stanza)
 rooms/{stanza}/weeks/{id}             settimane: data di inizio, turno, film, giorno e ora, note, stato
-                                      e, se il film è scelto da TMDB, tmdbId, posterPath, releaseYear, genres
+                                      e, se il film è scelto da TMDB, tmdbId, posterPath, releaseYear, genres;
+                                      dateStatus ('proposta' | 'confermata') e confirmedBy (uid, o 'auto')
+rooms/{stanza}/weeks/{id}/rsvp/{uid}  risposta "Ci sei?": answer (si | no | forse), date e time a cui si riferisce
 rooms/{stanza}/ratings/{week_uid}     un voto per persona per settimana
 ```
 
@@ -230,7 +240,8 @@ Endpoint: `GET /` (prova, senza accesso), `GET /search?q=` (massimo 8 film), `GE
 `GET /recommendations?ids=1,2,3` (massimo 5 id: i consigliati di TMDB per quei film; prima quelli consigliati
 da più film, poi a turno da ciascun film, senza guardare i voti; massimo 20), `POST /suggest` (descrizione in
 testo → IA → TMDB → 3 film; conta nel limite di 3 al giorno), `POST /notify` (dopo un salvataggio: avvisa gli
-altri membri). Gli errori sono JSON `{ "error": codice }`. La guida passo per passo è in
+altri membri), `POST /rsvp` (dopo una risposta "Ci sei?": conferma la data quando i sì arrivano ad almeno metà dei
+membri). Gli errori sono JSON `{ "error": codice }`. La guida passo per passo è in
 [`worker/GUIDA-CLOUDFLARE.md`](worker/GUIDA-CLOUDFLARE.md). Quando `worker/index.js` cambia, va incollato di nuovo
 nell'editor di Cloudflare.
 
@@ -254,6 +265,14 @@ cambiamenti veri, con Firebase Cloud Messaging, a chi li ha scelti. Una correzio
 notifica che ha suonato sostituisce quella notifica senza suonare (stesso `tag`, `silent`). I token scaduti si tolgono da soli. Al massimo
 40 salvataggi con notifica al giorno per utente. Il testo della notifica si costruisce dai dati di Firestore,
 mai da quello che manda il sito. La chiave pubblica per le notifiche è `VAPID_KEY` in `js/firebase-config.js`.
+
+Date da confermare: una data proposta manda "📅 Marco propone giovedì 17 dicembre alle 21:00 · Ci sei?" con i
+pulsanti **Ci sono** / **No** (Android e computer). I pulsanti rispondono senza aprire l'app: portano una chiave
+firmata dal Worker (HMAC di persona, stanza, settimana, data e ora) che vale solo per quella proposta; se nel
+frattempo la data cambia, la risposta viene rifiutata e la notifica dice di aprire l'app. Su iPhone il tocco apre
+l'app con il riquadro "Ci sei?". Dopo ogni "sì" il Worker conta le risposte alla data attuale dei membri e, a metà
+raggiunta, segna la settimana `confermata` (`confirmedBy: 'auto'`) e manda a tutti "✅ Serata confermata". Le
+regole non lasciano confermare a un membro: solo chi gestisce la stanza e il Worker.
 
 ---
 
@@ -298,7 +317,7 @@ tailwindcss -i css/input.css -o css/app.css --minify
 
 ### Pubblicare una nuova versione
 1. Se hai cambiato classi, rigenera `css/app.css`.
-2. In `sw.js` aumenta `VERSION` (per esempio da `cineclub-v9` a `cineclub-v10`): così telefoni e browser scaricano i
+2. In `sw.js` aumenta `VERSION` (per esempio da `cineclub-v10` a `cineclub-v11`): così telefoni e browser scaricano i
    file nuovi invece di tenere quelli in cache.
 3. Se hai cambiato `firestore.rules`, ripubblicale (vedi sopra). Se app e regole cambiano insieme, pubblica le regole
    nello stesso momento in cui pubblichi l'app.

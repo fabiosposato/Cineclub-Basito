@@ -23,6 +23,8 @@
 //   GET /recommendations?ids=1,2,3   film consigliati da TMDB per quei film (massimo 5 id), uniti
 //   POST /suggest        descrizione in testo -> IA -> TMDB -> 3 film (conta nel limite giornaliero)
 //   POST /notify         dopo un salvataggio: avvisa gli altri membri della stanza (notifiche push)
+//   POST /rsvp           dopo una risposta "ci sono?" (dall'app o dai pulsanti della notifica): conferma
+//                        la data quando i sì arrivano ad almeno metà dei membri
 //
 // Ogni richiesta (tranne GET /) porta "Authorization: Bearer <ID token Firebase>".
 // Errori: JSON { "error": codice } con lo stato HTTP giusto.
@@ -78,9 +80,13 @@ async function handleRequest(request, env, ctx) {
         const isRecs = path === "/recommendations";
         const isSuggest = path === "/suggest";
         const isNotify = path === "/notify";
+        const isRsvp = path === "/rsvp";
         const movieMatch = path.match(/^\/movie\/([^/]+)$/);
-        if (!isSearch && !isRecs && !isSuggest && !isNotify && !movieMatch) return json({ error: "not_found" }, 404, cors);
-        if (request.method !== (isSuggest || isNotify ? "POST" : "GET")) return json({ error: "method_not_allowed" }, 405, cors);
+        if (!isSearch && !isRecs && !isSuggest && !isNotify && !isRsvp && !movieMatch) return json({ error: "not_found" }, 404, cors);
+        if (request.method !== (isSuggest || isNotify || isRsvp ? "POST" : "GET")) return json({ error: "method_not_allowed" }, 405, cors);
+
+        // I pulsanti della notifica non hanno l'accesso Firebase: portano una chiave firmata dal Worker.
+        if (isRsvp && !request.headers.get("Authorization")) return await rsvp(null, request, env, ctx, cors);
 
         const user = await verifyFirebaseToken(request.headers.get("Authorization"), env);
         if (!user) return json({ error: "unauthorized" }, 401, cors);
@@ -89,6 +95,7 @@ async function handleRequest(request, env, ctx) {
         if (isRecs) return await recommendations(url, request, env, ctx, cors);
         if (isSuggest) return await suggest(user, request, env, ctx, cors);
         if (isNotify) return await notify(user, request, env, ctx, cors);
+        if (isRsvp) return await rsvp(user, request, env, ctx, cors);
         return await movieDetails(movieMatch[1], request, env, ctx, cors);
     } catch (err) {
         if (err instanceof HttpError) return json({ error: err.code, ...err.extra }, err.status, cors);
@@ -742,7 +749,10 @@ async function suggest(user, request, env, ctx, cors) {
 // avvisa solo per i cambiamenti veri. Ogni membro sceglie quali notifiche ricevere
 // (users/{uid}/notifications/settings), e lì ci sono anche i token dei suoi dispositivi.
 
-const NOTIFY_KINDS = ["film", "date", "seen"];
+const NOTIFY_KINDS = ["film", "date", "seen", "confirmed"];
+// Ogni tipo di notifica segue una delle tre scelte dell'utente: la conferma della data segue "date".
+const NOTIFY_PREF = { film: "film", date: "date", seen: "seen", confirmed: "date" };
+const RSVP_ANSWERS = ["si", "no", "forse"];
 const NOTIFY_DEFAULTS = { film: true, date: true, seen: false };
 const NOTIFY_DAILY_LIMIT = 40;          // salvataggi con notifica al giorno per utente
 const NOTIFY_SNAPSHOT_TTL = 120 * 24 * 3600;
@@ -894,14 +904,21 @@ function italianDate(ymd) {
 
 const shorten = (text, max) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 
-function notificationText(kinds, { proposerName, movie, eventDate, eventTime, startDate, club }) {
+function notificationText(kinds, { proposerName, movie, eventDate, eventTime, startDate, club, dateStatus }) {
     const when = eventDate ? `${italianDate(eventDate)}${/^\d{2}:\d{2}$/.test(eventTime || "") ? ` alle ${eventTime}` : ""}` : "";
     const week = startDate ? `settimana del ${italianDate(startDate).replace(/^\S+ /, "")}` : "";
+    const film = movie ? `«${movie}»` : "";
+    if (kinds.includes("confirmed") && when) {
+        return { title: `✅ Serata confermata: ${when}`, body: [film, club].filter(Boolean).join(" · ") };
+    }
     if (kinds.includes("film") && movie) {
-        return { title: `🎬 ${proposerName} propone «${movie}»`, body: [when || week, club].filter(Boolean).join(" · ") };
+        const ask = kinds.includes("date") && dateStatus === "proposta" ? "Ci sei?" : "";
+        return { title: `🎬 ${proposerName} propone «${movie}»`, body: [when || week, ask, club].filter(Boolean).join(" · ") };
     }
     if (kinds.includes("date") && when) {
-        return { title: `📅 Serata di ${proposerName}: ${when}`, body: [movie ? `«${movie}»` : "", club].filter(Boolean).join(" · ") };
+        return dateStatus === "proposta"
+            ? { title: `📅 ${proposerName} propone ${when}`, body: ["Ci sei?", film, club].filter(Boolean).join(" · ") }
+            : { title: `📅 Serata di ${proposerName}: ${when}`, body: [film, club].filter(Boolean).join(" · ") };
     }
     return { title: `⭐ «${movie}» segnato come visto`, body: ["Vai a dare il tuo voto", club].filter(Boolean).join(" · ") };
 }
@@ -943,6 +960,105 @@ function validateNotifyInput(body) {
     return { roomId, weekId, kinds: [...new Set(kinds)] };
 }
 
+// Stato attuale della settimana, quello che conta per le notifiche.
+function weekSnapshot(week) {
+    const eventDate = typeof week.eventDate === "string" ? week.eventDate : "";
+    // Le settimane vecchie non hanno dateStatus: per le notifiche la loro data è una data "e basta"
+    // (né proposta da confermare, né appena confermata).
+    const dateStatus = ["proposta", "confermata"].includes(week.dateStatus) ? week.dateStatus : "";
+    return {
+        movieTitle: typeof week.movieTitle === "string" ? week.movieTitle.trim() : "",
+        eventDate,
+        eventTime: typeof week.eventTime === "string" ? week.eventTime : "",
+        status: typeof week.status === "string" ? week.status : "",
+        dateStatus: eventDate ? dateStatus : ""
+    };
+}
+
+function membersOf(room) {
+    return Array.isArray(room?.members) ? room.members.filter((m) => typeof m === "string" && SAFE_ID.test(m)) : [];
+}
+
+async function readSnapshot(env, roomId, weekId) {
+    try { return JSON.parse((await env.QUOTA.get(`notify-week:${roomId}:${weekId}`)) || "null"); } catch { return null; }
+}
+
+async function writeSnapshot(env, roomId, weekId, value) {
+    await env.QUOTA.put(`notify-week:${roomId}:${weekId}`, JSON.stringify(value), { expirationTtl: NOTIFY_SNAPSHOT_TTL });
+}
+
+// --- Chiave firmata per i pulsanti "Ci sono / No" della notifica ---
+// HMAC-SHA256 di uid|stanza|settimana|data|ora, con una chiave ricavata dall'account di servizio:
+// vale solo per quella persona e per quella proposta di data.
+
+async function rsvpHmacKey(env) {
+    const secret = new TextEncoder().encode(`cineclub-rsvp:${serviceAccount(env).private_key}`);
+    const digest = await crypto.subtle.digest("SHA-256", secret);
+    return crypto.subtle.importKey("raw", digest, { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
+}
+
+const rsvpMessage = (uid, roomId, weekId, date, time) => new TextEncoder().encode(`${uid}|${roomId}|${weekId}|${date}|${time}`);
+
+async function rsvpSign(key, ...parts) {
+    return bytesToBase64Url(await crypto.subtle.sign("HMAC", key, rsvpMessage(...parts)));
+}
+
+async function rsvpVerify(key, signature, ...parts) {
+    try {
+        return await crypto.subtle.verify("HMAC", key, base64UrlToBytes(signature), rsvpMessage(...parts));
+    } catch {
+        return false;
+    }
+}
+
+// Manda le notifiche di una settimana ai destinatari, secondo le loro scelte.
+async function deliver(env, ctx, token, { roomId, weekId, room, week, current, recipients, changed, quiet, fallbackProposer, apiBase }) {
+    if (!recipients.length || !changed.length) return 0;
+    const proposerUid = typeof week.proposerUid === "string" && SAFE_ID.test(week.proposerUid) ? week.proposerUid : fallbackProposer;
+    const paths = [`users/${proposerUid}`, ...recipients.map((uid) => `users/${uid}/notifications/settings`)];
+    const docs = await fsBatchGet(env, token, [...new Set(paths)]);
+    const proposerName = cleanText(docs[`users/${proposerUid}`]?.name, 40) || "Qualcuno";
+    const club = cleanText(room.clubName, 60);
+    const movie = shorten(current.movieTitle, 80);
+    const asksRsvp = changed.includes("date") && current.dateStatus === "proposta";
+    const hmac = asksRsvp ? await rsvpHmacKey(env) : null;
+
+    const jobs = [];
+    for (const uid of recipients) {
+        const settings = docs[`users/${uid}/notifications/settings`] || {};
+        const wanted = changed.filter((k) => {
+            const pref = NOTIFY_PREF[k];
+            return typeof settings[pref] === "boolean" ? settings[pref] : NOTIFY_DEFAULTS[pref];
+        });
+        const tokens = Array.isArray(settings.tokens) ? settings.tokens.filter((t) => typeof t === "string" && t.length < 4096).slice(0, 10) : [];
+        if (!wanted.length || !tokens.length) continue;
+        const text = notificationText(wanted, {
+            proposerName, movie, eventDate: current.eventDate, eventTime: current.eventTime,
+            startDate: week.startDate, club, dateStatus: current.dateStatus
+        });
+        const data = { title: text.title, body: text.body, tag: `week-${weekId}`, roomId, weekId, silent: quiet ? "1" : "0" };
+        if (asksRsvp && wanted.includes("date")) {
+            Object.assign(data, {
+                rsvp: "1", uid, date: current.eventDate, time: current.eventTime, api: apiBase || "",
+                key: await rsvpSign(hmac, uid, roomId, weekId, current.eventDate, current.eventTime)
+            });
+        }
+        for (const t of tokens) jobs.push({ uid, pushToken: t, data });
+    }
+
+    const results = await Promise.all(jobs.slice(0, MAX_PUSH_PER_REQUEST).map(async (job) => ({
+        ...job, outcome: await sendPush(env, token, job.pushToken, job.data)
+    })));
+    const invalidByUser = new Map();
+    for (const r of results) {
+        if (r.outcome === "invalid") invalidByUser.set(r.uid, [...(invalidByUser.get(r.uid) || []), r.pushToken]);
+    }
+    const cleanup = Promise.all([...invalidByUser].map(([uid, list]) => fsRemoveTokens(env, token, uid, list)));
+    if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(cleanup);
+    else await cleanup;
+    return results.filter((r) => r.outcome === "sent").length;
+}
+
 async function notify(user, request, env, ctx, cors) {
     if (!env.QUOTA || !env.FIREBASE_SERVICE_ACCOUNT) {
         console.error("Mancano QUOTA o FIREBASE_SERVICE_ACCOUNT: le notifiche non sono configurate");
@@ -969,65 +1085,149 @@ async function notify(user, request, env, ctx, cors) {
     const room = first[roomPath];
     const week = first[weekPath];
     if (!room || !week) throw new HttpError(404, "not_found");
-    const members = Array.isArray(room.members) ? room.members.filter((m) => typeof m === "string" && SAFE_ID.test(m)) : [];
+    const members = membersOf(room);
     if (!members.includes(user.uid)) throw new HttpError(403, "forbidden");
 
     // Cosa è cambiato davvero rispetto all'ultima notifica di questa settimana.
-    const current = {
-        movieTitle: typeof week.movieTitle === "string" ? week.movieTitle.trim() : "",
-        eventDate: typeof week.eventDate === "string" ? week.eventDate : "",
-        eventTime: typeof week.eventTime === "string" ? week.eventTime : "",
-        status: typeof week.status === "string" ? week.status : ""
-    };
-    const snapshotKey = `notify-week:${input.roomId}:${input.weekId}`;
-    let previous = null;
-    try { previous = JSON.parse((await env.QUOTA.get(snapshotKey)) || "null"); } catch { previous = null; }
+    const current = weekSnapshot(week);
+    const previous = await readSnapshot(env, input.roomId, input.weekId);
+    const dateMoved = !previous || previous.eventDate !== current.eventDate || previous.eventTime !== current.eventTime;
     const changed = [];
     if (input.kinds.includes("film") && current.movieTitle && (!previous || previous.movieTitle !== current.movieTitle)) changed.push("film");
-    if (input.kinds.includes("date") && current.eventDate
-        && (!previous || previous.eventDate !== current.eventDate || previous.eventTime !== current.eventTime)) changed.push("date");
+    if (input.kinds.includes("date") && current.eventDate && dateMoved) changed.push("date");
     if (input.kinds.includes("seen") && current.status === "visto" && current.movieTitle
         && (!previous || previous.status !== "visto")) changed.push("seen");
+    // Data confermata (dall'admin): se è anche nuova, basta la notifica di conferma.
+    if ((input.kinds.includes("confirmed") || input.kinds.includes("date")) && current.eventDate && current.dateStatus === "confermata"
+        && (dateMoved || previous?.dateStatus !== "confermata")) {
+        if (!changed.includes("confirmed")) changed.push("confirmed");
+        const i = changed.indexOf("date");
+        if (i !== -1) changed.splice(i, 1);
+    }
     // Se la stessa settimana ha già fatto suonare i telefoni da meno di 10 minuti, la nuova notifica
     // sostituisce la vecchia (stesso tag) in silenzio. La finestra parte dall'ultima notifica che ha suonato.
+    // Una conferma suona sempre: è la notizia che tutti aspettano.
     const now = Date.now();
     const loudAt = Number(previous?.loudAt) || 0;
-    const quiet = changed.length > 0 && now - loudAt < NOTIFY_QUIET_MS;
-    await env.QUOTA.put(snapshotKey, JSON.stringify({ ...current, loudAt: changed.length && !quiet ? now : loudAt }),
-        { expirationTtl: NOTIFY_SNAPSHOT_TTL });
+    const quiet = changed.length > 0 && !changed.includes("confirmed") && now - loudAt < NOTIFY_QUIET_MS;
+    await writeSnapshot(env, input.roomId, input.weekId, { ...current, loudAt: changed.length && !quiet ? now : loudAt });
     if (!changed.length) return json({ sent: 0 }, 200, cors);
     await env.QUOTA.put(countKey, String(count + 1), { expirationTtl: QUOTA_TTL });
 
-    // Nomi e impostazioni di tutti in una sola lettura.
-    const recipients = members.filter((m) => m !== user.uid);
-    const proposerUid = typeof week.proposerUid === "string" && SAFE_ID.test(week.proposerUid) ? week.proposerUid : user.uid;
-    const paths = [`users/${proposerUid}`, ...recipients.map((uid) => `users/${uid}/notifications/settings`)];
-    const docs = recipients.length ? await fsBatchGet(env, token, [...new Set(paths)]) : {};
-    const proposerName = cleanText(docs[`users/${proposerUid}`]?.name, 40) || "Qualcuno";
-    const club = cleanText(room.clubName, 60);
-    const movie = shorten(current.movieTitle, 80);
+    const sent = await deliver(env, ctx, token, {
+        roomId: input.roomId, weekId: input.weekId, room, week, current,
+        recipients: members.filter((m) => m !== user.uid), changed, quiet, fallbackProposer: user.uid,
+        apiBase: new URL(request.url).origin
+    });
+    return json({ sent }, 200, cors);
+}
 
-    const jobs = [];
-    for (const uid of recipients) {
-        const settings = docs[`users/${uid}/notifications/settings`] || {};
-        const wanted = changed.filter((k) => (typeof settings[k] === "boolean" ? settings[k] : NOTIFY_DEFAULTS[k]));
-        const tokens = Array.isArray(settings.tokens) ? settings.tokens.filter((t) => typeof t === "string" && t.length < 4096).slice(0, 10) : [];
-        if (!wanted.length || !tokens.length) continue;
-        const text = notificationText(wanted, { proposerName, movie, eventDate: current.eventDate, eventTime: current.eventTime, startDate: week.startDate, club });
-        const data = { title: text.title, body: text.body, tag: `week-${input.weekId}`, roomId: input.roomId, silent: quiet ? "1" : "0" };
-        for (const t of tokens) jobs.push({ uid, pushToken: t, data });
+// --- Risposte "ci sei?" e conferma automatica ---
+
+async function fsListRsvps(env, token, roomId, weekId) {
+    const base = fsBase(env.FIREBASE_PROJECT_ID);
+    const response = await fetch(`https://firestore.googleapis.com/v1/${base}/rooms/${roomId}/weeks/${weekId}/rsvp?pageSize=100`, {
+        headers: { Authorization: `Bearer ${token}` }
+    });
+    if (!response.ok) {
+        console.error(`Firestore ha risposto ${response.status} alla lettura delle risposte`);
+        throw new HttpError(502, "upstream");
+    }
+    const data = await response.json();
+    return (data.documents || []).map((d) => ({ uid: d.name.split("/").pop(), ...fsFields(d.fields) }));
+}
+
+async function fsPatch(env, token, path, fields, mask) {
+    const base = fsBase(env.FIREBASE_PROJECT_ID);
+    const params = new URLSearchParams();
+    (mask || []).forEach((f) => params.append("updateMask.fieldPaths", f));
+    if (mask) params.set("currentDocument.exists", "true");
+    const encode = (v) => (v === "__now__" ? { timestampValue: new Date().toISOString() } : { stringValue: v });
+    const response = await fetch(`https://firestore.googleapis.com/v1/${base}/${path}${mask ? `?${params}` : ""}`, {
+        method: "PATCH",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ fields: Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, encode(v)])) })
+    });
+    if (!response.ok) {
+        console.error(`Firestore ha risposto ${response.status} a una scrittura per le risposte`);
+        throw new HttpError(502, "upstream");
+    }
+}
+
+// Sì almeno della metà dei membri (con 4 membri ne bastano 2), solo per la proposta di data attuale.
+function rsvpTally(rsvps, members, current) {
+    const valid = rsvps.filter((r) => members.includes(r.uid) && r.date === current.eventDate && (r.time || "") === current.eventTime);
+    const yes = valid.filter((r) => r.answer === "si").length;
+    return { yes, needed: Math.ceil(members.length / 2) };
+}
+
+async function rsvp(user, request, env, ctx, cors) {
+    if (!env.QUOTA || !env.FIREBASE_SERVICE_ACCOUNT) {
+        console.error("Mancano QUOTA o FIREBASE_SERVICE_ACCOUNT: le risposte non sono configurate");
+        throw new HttpError(502, "upstream");
+    }
+    let body;
+    try {
+        body = await request.json();
+    } catch {
+        throw new HttpError(400, "bad_request");
+    }
+    if (!body || typeof body !== "object" || Array.isArray(body)
+        || typeof body.roomId !== "string" || !SAFE_ID.test(body.roomId)
+        || typeof body.weekId !== "string" || !SAFE_ID.test(body.weekId)) throw new HttpError(400, "bad_request");
+    const { roomId, weekId } = body;
+
+    // Dai pulsanti della notifica: niente accesso Firebase, ma una chiave firmata per quella proposta.
+    let uid = user?.uid;
+    let quickAnswer = null;
+    if (!user) {
+        const { uid: claimed, date, time, answer, key } = body;
+        if (typeof claimed !== "string" || !SAFE_ID.test(claimed) || !RSVP_ANSWERS.includes(answer)
+            || typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date)
+            || typeof time !== "string" || !(time === "" || /^\d{2}:\d{2}$/.test(time))
+            || typeof key !== "string" || key.length > 100) throw new HttpError(400, "bad_request");
+        if (!(await rsvpVerify(await rsvpHmacKey(env), key, claimed, roomId, weekId, date, time))) {
+            throw new HttpError(401, "unauthorized");
+        }
+        uid = claimed;
+        quickAnswer = { answer, date, time };
     }
 
-    const results = await Promise.all(jobs.slice(0, MAX_PUSH_PER_REQUEST).map(async (job) => ({
-        ...job, outcome: await sendPush(env, token, job.pushToken, job.data)
-    })));
-    const invalidByUser = new Map();
-    for (const r of results) {
-        if (r.outcome === "invalid") invalidByUser.set(r.uid, [...(invalidByUser.get(r.uid) || []), r.pushToken]);
-    }
-    const cleanup = Promise.all([...invalidByUser].map(([uid, list]) => fsRemoveTokens(env, token, uid, list)));
-    if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(cleanup);
-    else await cleanup;
+    const token = await googleAccessToken(env);
+    const roomPath = `rooms/${roomId}`;
+    const weekPath = `rooms/${roomId}/weeks/${weekId}`;
+    const first = await fsBatchGet(env, token, [roomPath, weekPath]);
+    const room = first[roomPath];
+    const week = first[weekPath];
+    if (!room || !week) throw new HttpError(404, "not_found");
+    const members = membersOf(room);
+    if (!members.includes(uid)) throw new HttpError(403, "forbidden");
+    const current = weekSnapshot(week);
 
-    return json({ sent: results.filter((r) => r.outcome === "sent").length }, 200, cors);
+    if (quickAnswer) {
+        // La data è cambiata dopo la notifica: quella risposta non vale più.
+        if (current.dateStatus !== "proposta" || quickAnswer.date !== current.eventDate || quickAnswer.time !== current.eventTime) {
+            return json({ ok: false, reason: "changed" }, 409, cors);
+        }
+        await fsPatch(env, token, `${weekPath}/rsvp/${uid}`, { answer: quickAnswer.answer, date: current.eventDate, time: current.eventTime, updatedAt: "__now__" });
+    }
+
+    if (current.dateStatus !== "proposta") return json({ ok: true, confirmed: current.dateStatus === "confermata" }, 200, cors);
+    const tally = rsvpTally(await fsListRsvps(env, token, roomId, weekId), members, current);
+    if (tally.yes < tally.needed) return json({ ok: true, confirmed: false, yes: tally.yes, needed: tally.needed }, 200, cors);
+
+    // Raggiunta la metà: la data è confermata e lo sanno tutti.
+    await fsPatch(env, token, weekPath, { dateStatus: "confermata", confirmedBy: "auto", updatedAt: "__now__" },
+        ["dateStatus", "confirmedBy", "updatedAt"]);
+    const confirmed = { ...current, dateStatus: "confermata" };
+    const previous = await readSnapshot(env, roomId, weekId);
+    await writeSnapshot(env, roomId, weekId, { ...confirmed, loudAt: Date.now() });
+    if (previous?.dateStatus === "confermata" && previous.eventDate === current.eventDate && previous.eventTime === current.eventTime) {
+        return json({ ok: true, confirmed: true, yes: tally.yes, needed: tally.needed }, 200, cors);
+    }
+    await deliver(env, ctx, token, {
+        roomId, weekId, room, week, current: confirmed, recipients: members,
+        changed: ["confirmed"], quiet: false, fallbackProposer: uid
+    });
+    return json({ ok: true, confirmed: true, yes: tally.yes, needed: tally.needed }, 200, cors);
 }

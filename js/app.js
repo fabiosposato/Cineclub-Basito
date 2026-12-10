@@ -36,6 +36,8 @@ import {
     Timestamp
 } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 import { firebaseConfig, SUPER_ADMIN_EMAIL, LEGACY_ROOM_ID, EMULATORS } from "./firebase-config.js";
+import { initSerate, syncSerate, stopSerate, dateBlockHtml, answerOwnProposal, skipPopupFor, onRsvpModalClosed, serateActions } from "./serate.js";
+import { nextDateStatus } from "./serate-logica.js";
 import { initNotifiche, watchNotificationSettings, stopNotificationSettings, renderNotifyBox, changedKinds, notifyOthers, notificheActions } from "./notifiche.js";
 import { initConsigliami, renderConsigliami, renderSuggestBox, renderSavedSuggestions, clearSuggestResults, consigliamiActions } from "./consigliami.js";
 import { initTmdb, tmdbActions, setMovieField, readMovieField, movieFieldReady, weekMovieHtml, thumbHtml } from "./tmdb.js";
@@ -127,11 +129,13 @@ function stopListener(name) {
 }
 
 function stopRoomListeners() {
+    stopSerate();
     ["weeks", "ratings", "profiles", "invites"].forEach(stopListener);
 }
 
 function stopAllListeners() {
     stopNotificationSettings();
+    stopSerate();
     Object.keys(unsub).forEach(stopListener);
     Object.keys(nameUnsubs).forEach((u) => {
         nameUnsubs[u]();
@@ -960,6 +964,7 @@ function renderApp() {
     renderCalendar();
     renderVoting();
     renderLeaderboard();
+    syncSerate();
     if (state.activeTab === "consigliami") {
         renderConsigliami();
         renderSavedSuggestions();
@@ -1019,11 +1024,7 @@ function weekCard(week, number, isCurrent) {
             ${movie
                 ? weekMovieHtml(week)
                 : `<p class="pt-0.5 text-sm italic text-zinc-500">Nessun film ancora proposto...</p>`}
-            ${when ? `
-            <div class="flex items-center justify-between gap-2 rounded-xl border border-zinc-800 bg-zinc-800/60 py-1.5 pl-3 pr-1.5 text-xs text-zinc-200">
-                <span class="flex items-center gap-1.5 font-semibold"><span class="text-amber-400">📅</span>${escapeHtml(when)}</span>
-                <button type="button" data-action="add-calendar" data-week="${escapeHtml(week.id)}" title="Aggiungi al calendario" aria-label="Aggiungi al calendario" class="flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-amber-400 transition hover:bg-zinc-700/70">${CALENDAR_PLUS_ICON}<span class="hidden min-[380px]:inline">Calendario</span></button>
-            </div>` : ""}
+            ${when ? dateBlockHtml(week, `<button type="button" data-action="add-calendar" data-week="${escapeHtml(week.id)}" title="Aggiungi al calendario" aria-label="Aggiungi al calendario" class="flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-amber-400 transition hover:bg-zinc-700/70">${CALENDAR_PLUS_ICON}<span class="hidden min-[380px]:inline">Calendario</span></button>`) : ""}
             ${week.notes ? `
             <p class="flex items-start gap-1.5 rounded-xl border border-zinc-800 bg-zinc-800/40 px-3 py-2 text-xs text-zinc-300">
                 <span class="text-zinc-500">📝</span><span>${escapeHtml(week.notes)}</span>
@@ -1313,6 +1314,7 @@ function openModal(id) {
 
 function closeModal(id) {
     $(id).hidden = true;
+    if (id === "rsvp-modal") onRsvpModalClosed();
 }
 
 function confirmAction(title, description, label, onConfirm) {
@@ -1358,6 +1360,9 @@ function openEditWeek(weekId) {
     dateInput.max = addDays(week.startDate, 6);
     dateInput.value = isYmd(week.eventDate) ? week.eventDate : "";
     $("edit-week-time").value = isHm(week.eventTime) ? week.eventTime : "";
+    $("edit-week-confirm-wrap").hidden = !manage;
+    $("edit-week-confirm").checked = isYmd(week.eventDate) && week.dateStatus !== "proposta";
+    $("edit-week-date-hint").hidden = manage;
     setMovieField(week);
     $("edit-week-notes").value = week.notes || "";
     document.querySelectorAll('input[name="week-status"]').forEach((r) => {
@@ -1400,13 +1405,18 @@ async function saveWeek() {
         updatedBy: uid()
     };
     if (canManage() && $("edit-week-proposer").value) update.proposerUid = $("edit-week-proposer").value;
+    // Data fissata o spostata: diventa una proposta da confermare (o confermata, se lo decide chi gestisce).
+    const dateUpdate = nextDateStatus(week, update, { manager: canManage(), confirmNow: $("edit-week-confirm").checked, uid: uid() });
+    if (dateUpdate) Object.assign(update, dateUpdate);
 
     closeModal("edit-week-modal");
     const kinds = changedKinds(week, update);
     const roomId = state.roomId;
+    if (update.dateStatus === "proposta") skipPopupFor(roomId, { ...week, ...update, id });
     try {
         await updateDoc(doc(roomCol(roomId, "weeks"), id), update);
         showToast("Settimana aggiornata!");
+        if (update.dateStatus === "proposta" && dateUpdate) await answerOwnProposal({ ...week, ...update, id });
         notifyOthers(roomId, id, kinds);
     } catch (err) {
         console.error(err);
@@ -2143,7 +2153,8 @@ const actions = {
     "add-past-week": () => addPastWeek(),
     ...tmdbActions,
     ...consigliamiActions,
-    ...notificheActions
+    ...notificheActions,
+    ...serateActions
 };
 
 document.addEventListener("click", (e) => {
@@ -2291,6 +2302,30 @@ initTmdb({
     getWeek: (weekId) => state.weeks.find((w) => w.id === weekId) || null,
     openModal,
     closeModal
+});
+initSerate({
+    db,
+    getState: () => (room() && state.user && state.loaded.weeks
+        ? {
+            roomId: state.roomId,
+            uid: uid(),
+            weeks: state.weeks,
+            members: room().members || [],
+            manager: canManage(),
+            member: isMember(),
+            currentMonday: currentMonday(),
+            today: toYmd(new Date())
+        }
+        : null),
+    memberName: (u) => memberName(u),
+    eventLabel: (w) => eventLabel(w),
+    selectRoom: (roomId) => selectRoom(roomId),
+    isMemberOfRoom: (roomId) => isMemberOf(state.rooms[roomId]),
+    openModal,
+    closeModal,
+    isAnyModalOpen: () => [...document.querySelectorAll(".modal")].some((m) => !m.hidden),
+    showToast: (text) => showToast(text),
+    render: () => renderAppSoon()
 });
 initNotifiche({
     app: firebaseApp,

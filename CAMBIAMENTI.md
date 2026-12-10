@@ -5,6 +5,39 @@ L'ultimo giro di lavoro è sul branch `notifiche`; più sotto ci sono i giri pre
 
 ---
 
+## Date da confermare ("Ci sei?")
+
+### Cosa c'è di nuovo
+- Chi fissa o sposta la data della serata la **propone**: sulla card compare "Da confermare · 1/2 sì" e lui
+  risulta già "Ci sono".
+- Gli altri rispondono **✅ Ci sono / ❌ No / 🤔 Forse**:
+  - dalla **card** della settimana, dove si vede anche chi ha risposto cosa;
+  - dal **riquadro "Ci sei?"** che compare aprendo l'app, se c'è una data che aspetta la tua risposta ("Rispondo più
+    tardi" lo chiude fino alla prossima apertura);
+  - dalla **notifica**: su Android e computer con i pulsanti Ci sono / No, senza aprire l'app; su iPhone il tocco
+    apre l'app direttamente sul riquadro.
+- La data si **conferma da sola** quando i "Ci sono" arrivano ad **almeno metà dei membri** (con 4 membri ne
+  bastano 2) e arriva a tutti "✅ Serata confermata".
+- **Chi gestisce la stanza** può confermarla comunque, con **Conferma data** sulla card o con la casella "Data già
+  confermata" nel modale (per esempio quando su WhatsApp avete deciso di farla lo stesso).
+- Se la data viene spostata, torna da confermare e si risponde di nuovo.
+- Le date già in calendario prima di oggi valgono come confermate.
+
+### Cosa devi fare tu
+Niente in più rispetto alle notifiche: stesse regole da pubblicare, stesso Worker da aggiornare.
+
+### Come l'abbiamo provata
+- **Servizio:** 5 test nuovi (proposta con "Ci sei?" e chiave per persona, risposta dai pulsanti con conferma a
+  metà raggiunta e notifica a tutti, sotto la metà niente, chiave di un altro rifiutata, data cambiata rifiutata,
+  risposte vecchie e di non membri ignorate, conferma dell'admin).
+- **Logica:** 4 test (stato, conteggio e soglia, proposte in attesa, stato dopo il salvataggio).
+- **App nel browser:** riquadro all'apertura, risposta, card con conteggio e nomi, cambio risposta, proposta di un
+  membro senza riquadro per sé, conferma dell'admin dalla card e dal modale, apertura dal tocco sulla notifica.
+- **Service worker:** pulsanti nella notifica, risposta inviata con la chiave, apertura sul riquadro.
+- **Regole:** test pronti in `test/regole.test.mjs`.
+
+---
+
 ## Notifiche sul telefono
 
 ### Cosa c'è di nuovo

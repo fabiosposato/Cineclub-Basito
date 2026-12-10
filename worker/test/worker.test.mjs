@@ -724,8 +724,9 @@ let fsData;
 let pushes;
 let removed;
 let oauthCalls;
+let patches;
 function setupNotify() {
-    pushes = []; removed = []; oauthCalls = 0;
+    pushes = []; removed = []; oauthCalls = 0; patches = [];
     fsData = {
         "rooms/r1": { clubName: "Amici", members: ["utente-123", "marco", "giulia", "luca"] },
         "rooms/r1/weeks/w1": { startDate: "2026-12-14", proposerUid: "utente-123", movieTitle: "Dune", eventDate: "2026-12-17", eventTime: "21:00", status: "in_programma" },
@@ -757,6 +758,19 @@ globalThis.fetch = async (input, init = {}) => {
             const path = name.slice(FS.length + 1);
             return fsData[path] ? fsDoc(path, fsData[path]) : { missing: name };
         }));
+    }
+    if (url.includes("/rsvp?pageSize")) {
+        const prefix = url.slice(url.indexOf("/documents/") + 11, url.indexOf("?")) + "/";
+        const documents = Object.keys(fsData).filter((k) => k.startsWith(prefix)).map((k) => fsDoc(k, fsData[k]).found);
+        return jsonResponse({ documents });
+    }
+    if (init.method === "PATCH" && url.startsWith("https://firestore.googleapis.com/")) {
+        const path = decodeURIComponent(url.slice(url.indexOf("/documents/") + 11).split("?")[0]);
+        const fields = JSON.parse(init.body).fields;
+        const plain = Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, v.stringValue ?? v.timestampValue]));
+        patches.push({ path, fields: plain, mask: new URL(url).searchParams.getAll("updateMask.fieldPaths") });
+        fsData[path] = { ...(fsData[path] || {}), ...plain };
+        return jsonResponse({});
     }
     if (url.endsWith(":commit")) {
         removed.push(JSON.parse(init.body).writes[0].transform);
@@ -880,4 +894,88 @@ test("/notify: correzione entro 10 minuti -> stessa notifica, in silenzio; dopo 
     fsData["rooms/r1/weeks/w1"].eventDate = "2026-12-18";
     await post("/notify", { roomId: "r1", weekId: "w1", kinds: ["date"] }, { token, e });
     assert.ok(pushes.length > 0 && pushes.every((m) => m.webpush.data.silent === "0"), "dopo 10 minuti suona");
+});
+
+// --- Date proposte e risposte ---------------------------------------------------------
+
+function proposeWeek() {
+    fsData["rooms/r1/weeks/w1"] = { ...fsData["rooms/r1/weeks/w1"], dateStatus: "proposta" };
+    fsData["rooms/r1/weeks/w1/rsvp/utente-123"] = { answer: "si", date: "2026-12-17", time: "21:00" };
+}
+
+test("/notify: data proposta -> 'Ci sei?' con chiave firmata solo per chi vuole le date", async () => {
+    setupNotify();
+    proposeWeek();
+    await post("/notify", { roomId: "r1", weekId: "w1", kinds: ["date"] }, { token: await signToken(), e: notifyEnv() });
+    const giulia = pushes.find((m) => m.token === "tok-giulia").webpush.data;
+    assert.equal(giulia.title, "📅 Fabio propone giovedì 17 dicembre alle 21:00");
+    assert.equal(giulia.body, "Ci sei? · «Dune» · Amici");
+    assert.equal(giulia.rsvp, "1");
+    assert.equal(giulia.uid, "giulia");
+    assert.equal(giulia.date, "2026-12-17");
+    assert.ok(giulia.key.length > 20);
+    const marco = pushes.find((m) => m.token === "tok-marco-1").webpush.data;
+    assert.notEqual(marco.key, giulia.key, "una chiave per persona");
+});
+
+test("/rsvp dalla notifica: chiave valida registra la risposta; con 2 sì su 4 la data si conferma e lo sanno tutti", async () => {
+    setupNotify();
+    proposeWeek();
+    const e = notifyEnv();
+    await post("/notify", { roomId: "r1", weekId: "w1", kinds: ["date"] }, { token: await signToken(), e });
+    const d = pushes.find((m) => m.token === "tok-giulia").webpush.data;
+    pushes = [];
+    const res = await post("/rsvp", { roomId: "r1", weekId: "w1", uid: d.uid, date: d.date, time: d.time, answer: "si", key: d.key }, { e });
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.body, { ok: true, confirmed: true, yes: 2, needed: 2 });
+    assert.equal(fsData["rooms/r1/weeks/w1/rsvp/giulia"].answer, "si");
+    const weekPatch = patches.find((p) => p.path === "rooms/r1/weeks/w1");
+    assert.deepEqual(weekPatch.mask.sort(), ["confirmedBy", "dateStatus", "updatedAt"]);
+    assert.equal(fsData["rooms/r1/weeks/w1"].dateStatus, "confermata");
+    const tokens = pushes.map((m) => m.token).sort();
+    assert.deepEqual(tokens, ["tok-giulia", "tok-marco-1", "tok-marco-2"], "conferma a tutti, anche a chi ha risposto");
+    assert.equal(pushes[0].webpush.data.title, "✅ Serata confermata: giovedì 17 dicembre alle 21:00");
+    assert.equal(pushes[0].webpush.data.silent, "0", "la conferma suona sempre");
+});
+
+test("/rsvp: sotto la metà non conferma; chiave sbagliata 401; data cambiata 409", async () => {
+    setupNotify();
+    proposeWeek();
+    delete fsData["rooms/r1/weeks/w1/rsvp/utente-123"];
+    const e = notifyEnv();
+    await post("/notify", { roomId: "r1", weekId: "w1", kinds: ["date"] }, { token: await signToken(), e });
+    const d = pushes.find((m) => m.token === "tok-giulia").webpush.data;
+    pushes = [];
+    const one = await post("/rsvp", { roomId: "r1", weekId: "w1", uid: d.uid, date: d.date, time: d.time, answer: "si", key: d.key }, { e });
+    assert.deepEqual(one.body, { ok: true, confirmed: false, yes: 1, needed: 2 });
+    assert.equal(pushes.length, 0);
+
+    const forged = await post("/rsvp", { roomId: "r1", weekId: "w1", uid: "marco", date: d.date, time: d.time, answer: "si", key: d.key }, { e });
+    assert.equal(forged.status, 401, "la chiave di Giulia non vale per Marco");
+
+    fsData["rooms/r1/weeks/w1"].eventTime = "22:00";
+    const late = await post("/rsvp", { roomId: "r1", weekId: "w1", uid: d.uid, date: d.date, time: d.time, answer: "no", key: d.key }, { e });
+    assert.equal(late.status, 409, "la proposta è cambiata dopo la notifica");
+});
+
+test("/rsvp dall'app: conta solo le risposte alla data attuale e dei membri", async () => {
+    setupNotify();
+    proposeWeek();
+    fsData["rooms/r1/weeks/w1/rsvp/marco"] = { answer: "si", date: "2026-12-10", time: "21:00" };   // data vecchia
+    fsData["rooms/r1/weeks/w1/rsvp/estraneo"] = { answer: "si", date: "2026-12-17", time: "21:00" }; // non membro
+    const res = await post("/rsvp", { roomId: "r1", weekId: "w1" }, { token: await signToken(), e: notifyEnv() });
+    assert.deepEqual(res.body, { ok: true, confirmed: false, yes: 1, needed: 2 });
+    fsData["rooms/r1/weeks/w1/rsvp/luca"] = { answer: "si", date: "2026-12-17", time: "21:00" };
+    const res2 = await post("/rsvp", { roomId: "r1", weekId: "w1" }, { token: await signToken(), e: notifyEnv() });
+    assert.equal(res2.body.confirmed, true);
+    const out = await post("/rsvp", { roomId: "r1", weekId: "w1" }, { token: await signToken(claims({ sub: "estraneo" })), e: notifyEnv() });
+    assert.equal(out.status, 403);
+});
+
+test("/notify: conferma dell'admin -> notifica di conferma, non quella di proposta", async () => {
+    setupNotify();
+    fsData["rooms/r1/weeks/w1"] = { ...fsData["rooms/r1/weeks/w1"], dateStatus: "confermata" };
+    await post("/notify", { roomId: "r1", weekId: "w1", kinds: ["confirmed"] }, { token: await signToken(), e: notifyEnv() });
+    assert.ok(pushes.length > 0);
+    assert.ok(pushes.every((m) => m.webpush.data.title.startsWith("✅ Serata confermata") && !m.webpush.data.rsvp));
 });

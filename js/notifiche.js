@@ -172,6 +172,7 @@ export function changedKinds(before, after) {
     if (after.movieTitle && after.movieTitle !== (before.movieTitle || "")) kinds.push("film");
     if (after.eventDate && (after.eventDate !== (before.eventDate || "") || (after.eventTime || "") !== (before.eventTime || ""))) kinds.push("date");
     if (after.status === "visto" && before.status !== "visto") kinds.push("seen");
+    if (after.dateStatus === "confermata" && before.dateStatus !== "confermata" && after.eventDate) kinds.push("confirmed");
     return kinds;
 }
 

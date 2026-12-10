@@ -257,3 +257,43 @@ test("notifiche: dati non validi negati", { skip }, async () => {
     assert.equal(await write(MEMBER, NP, { ...NOTIFY_OK, tokens: ["corto"] }), DENIED);
     assert.equal(await write(MEMBER, NP, { ...NOTIFY_OK, extra: true }), DENIED);
 });
+
+// --- Date da confermare e risposte -----------------------------------------------------
+
+test("date: un membro propone, non conferma", { skip }, async () => {
+    assert.equal(await update(MEMBER, W, { eventDate: "2026-12-17", eventTime: "21:00", dateStatus: "proposta", confirmedBy: "" }), OK);
+    assert.equal(await update(MEMBER, W, { dateStatus: "confermata" }), DENIED);
+    assert.equal(await update(MEMBER, W, { eventDate: "2026-12-18", dateStatus: "confermata" }), DENIED);
+    assert.equal(await update(MEMBER, W, { confirmedBy: MEMBER }), DENIED);
+    assert.equal(await update(MEMBER, W, { dateStatus: "chissà" }), DENIED);
+});
+
+test("date: chi gestisce conferma", { skip }, async () => {
+    assert.equal(await update(ADMIN, W, { eventDate: "2026-12-17", dateStatus: "confermata", confirmedBy: ADMIN }), OK);
+});
+
+test("date: un membro sposta una data confermata e torna proposta", { skip }, async () => {
+    assert.equal(await update(ADMIN, W, { eventDate: "2026-12-17", dateStatus: "confermata", confirmedBy: ADMIN }), OK);
+    assert.equal(await update(MEMBER, W, { eventDate: "2026-12-18" }), DENIED, "non può tenerla confermata");
+    assert.equal(await update(MEMBER, W, { eventDate: "2026-12-18", dateStatus: "proposta", confirmedBy: "" }), OK);
+    assert.equal(await update(MEMBER, W, { notes: "porto io la pizza" }), OK, "le note si cambiano senza toccare la data");
+});
+
+const R = `${W}/rsvp/${MEMBER}`;
+const RSVP_OK = { answer: "si", date: "2026-12-17", time: "21:00", updatedAt: TS };
+
+test("risposte: ognuno risponde per sé, i membri le leggono", { skip }, async () => {
+    assert.equal(await write(MEMBER, R, RSVP_OK), OK);
+    assert.equal(await readDoc(ADMIN, R), OK);
+    assert.equal(await write(ADMIN, R, RSVP_OK), DENIED, "nemmeno chi gestisce risponde per un altro");
+    assert.equal(await write(OUTSIDER, `${W}/rsvp/${OUTSIDER}`, RSVP_OK), DENIED);
+    assert.equal(await readDoc(OUTSIDER, R), DENIED);
+});
+
+test("risposte: dati non validi negati", { skip }, async () => {
+    assert.equal(await write(MEMBER, R, { ...RSVP_OK, answer: "boh" }), DENIED);
+    assert.equal(await write(MEMBER, R, { ...RSVP_OK, date: "domani" }), DENIED);
+    assert.equal(await write(MEMBER, R, { ...RSVP_OK, time: "9" }), DENIED);
+    assert.equal(await write(MEMBER, R, { ...RSVP_OK, extra: 1 }), DENIED);
+    assert.equal(await write(MEMBER, R, { ...RSVP_OK, time: "" }), OK, "ora facoltativa");
+});
