@@ -332,10 +332,46 @@ test("/movie/:id: dettagli in italiano con regista e primi 5 attori", async () =
         tagline: "Il destino ti chiama",
         overview: "Paul Atreides...",
         overviewLang: "it",
-        posterPath: "/d5NXSklXo0qyIYkgV94XAgMIckC.jpg"
+        posterPath: "/d5NXSklXo0qyIYkgV94XAgMIckC.jpg",
+        trailer: null
     });
     const u = new URL(tmdbCalls()[0].url);
-    assert.equal(u.searchParams.get("append_to_response"), "credits");
+    assert.equal(u.searchParams.get("append_to_response"), "credits,videos");
+    assert.equal(u.searchParams.get("include_video_language"), "it,en,null");
+});
+
+const video = (over) => ({ site: "YouTube", type: "Trailer", iso_639_1: "en", official: true, key: "aaaaaaaaaaa", name: "Trailer", published_at: "2021-01-01T00:00:00.000Z", ...over });
+
+let trailerFilm = 700000;
+async function trailerOf(results) {
+    const id = ++trailerFilm;   // un film diverso ogni volta, per non leggere dalla cache
+    tmdbRoutes[`/3/movie/${id}?language=it-IT`] = { ...DUNE, id, videos: { results } };
+    const { body } = await call(`/movie/${id}`, { token: await signToken() });
+    return body.movie.trailer;
+}
+
+test("/movie/:id: trailer: italiano prima di inglese, trailer prima di teaser, ufficiale e recente", async () => {
+    assert.deepEqual(await trailerOf([
+        video({ key: "EN_trailer1" }),
+        video({ key: "IT_teaser01", iso_639_1: "it", type: "Teaser" }),
+        video({ key: "IT_unoffic1", iso_639_1: "it", official: false }),
+        video({ key: "IT_vecchio1", iso_639_1: "it", published_at: "2020-01-01T00:00:00.000Z" }),
+        video({ key: "IT_nuovo_01", iso_639_1: "it", name: "Dune - Trailer ufficiale" })
+    ]), { key: "IT_nuovo_01", lang: "it", name: "Dune - Trailer ufficiale" });
+    assert.deepEqual(await trailerOf([video({ key: "EN_teaser01", type: "Teaser" }), video({ key: "EN_trailer1" })]),
+        { key: "EN_trailer1", lang: "en", name: "Trailer" });
+});
+
+test("/movie/:id: trailer scartati: non YouTube, chiave strana, clip, altre lingue", async () => {
+    assert.equal(await trailerOf([
+        video({ site: "Vimeo", key: "12345678901" }),
+        video({ key: "javascript:" }),
+        video({ key: "abc\"><img x" }),
+        video({ type: "Clip", key: "clipclip123" }),
+        video({ iso_639_1: "de", key: "deutsch1234" })
+    ]), null);
+    assert.equal(await trailerOf(undefined), null);
+    assert.equal((await trailerOf([video({ iso_639_1: null, key: "senzalingua" })])).lang, "");
 });
 
 test("/movie/:id: senza trama italiana usa quella inglese", async () => {

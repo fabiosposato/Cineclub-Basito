@@ -20,6 +20,9 @@ statico e gira su GitHub Pages: https://fabiosposato.github.io/Cineclub-Basito/
 - **Copertine e scheda film.** Le settimane con un film scelto da TMDB mostrano copertina, anno e generi; un tocco
   apre la scheda con regista, attori, durata e trama (in sola lettura, uguale per tutti). Le miniature compaiono
   anche nei voti e in classifica. I film scritti a mano restano senza copertina.
+- **Trailer.** Nella scheda film, sotto la trama, l'anteprima del trailer da YouTube (prima in italiano, se no in
+  inglese): si guarda lì dentro toccando ▶, oppure con "Apri su YouTube". YouTube si carica solo al tocco, nella
+  versione senza cookie, e il video si ferma chiudendo la scheda. Se TMDB non ha un trailer il riquadro non c'è.
 - **Aggiungi al calendario.** Quando la serata ha un giorno, il pulsante **Calendario** sulla settimana la aggiunge a Google Calendar oppure
   scarica un file `.ics` che si apre con il calendario di iPhone, Outlook e gli altri. Con l'ora l'evento dura
   due ore e mezza; senza ora è un evento di tutto il giorno.
