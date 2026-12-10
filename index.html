@@ -441,13 +441,30 @@
                         <div id="settings-members" class="space-y-1.5"></div>
                         <p id="settings-admin-hint" class="mt-1.5 text-[11px] text-zinc-500"></p>
                     </div>
+                    <div id="settings-former-box" hidden>
+                        <p class="label">Usciti dalla stanza</p>
+                        <div id="settings-former" class="space-y-1.5"></div>
+                        <p class="mt-1.5 text-[11px] text-zinc-500">⛔ Blocca: non potrà rientrare nemmeno con un link valido. Vale dopo "Salva stanza".</p>
+                    </div>
+                    <div id="settings-blocked-box" hidden>
+                        <p class="label">Bloccati</p>
+                        <div id="settings-blocked" class="space-y-1.5"></div>
+                    </div>
                     <button type="submit" class="btn-primary w-full py-2.5">Salva stanza</button>
                 </form>
 
                 <div class="space-y-2.5 border-t border-zinc-800 pt-4">
                     <h4 class="text-xs font-bold uppercase tracking-wider text-zinc-300">Inviti</h4>
                     <p class="text-[11px] text-zinc-400">Crea un link e mandalo nel gruppo: chi lo apre si registra con nome, email e password ed entra subito. Il link vale 7 giorni e puoi revocarlo quando vuoi.</p>
-                    <button type="button" data-action="create-invite" class="btn-secondary w-full py-2.5 text-amber-400">+ Crea link d'invito</button>
+                    <label class="flex cursor-pointer items-start gap-2.5 rounded-xl border border-zinc-800 bg-zinc-800/40 p-3">
+                        <input type="checkbox" id="settings-joins-closed" class="mt-0.5 h-4 w-4 shrink-0 accent-amber-500">
+                        <span>
+                            <span class="block text-sm font-semibold text-zinc-100">Stanza chiusa ai nuovi ingressi</span>
+                            <span class="block text-[11px] text-zinc-400">Nessuno entra più, nemmeno con un link già mandato. Chi è dentro resta. Puoi riaprirla quando vuoi.</span>
+                        </span>
+                    </label>
+                    <button type="button" id="create-invite-btn" data-action="create-invite" class="btn-secondary w-full py-2.5 text-amber-400 disabled:opacity-40">+ Crea link d'invito</button>
+                    <p id="invites-closed-hint" hidden class="text-[11px] text-amber-400/90">Con la stanza chiusa i link qui sotto non funzionano.</p>
                     <div id="invites-list" class="space-y-2"></div>
                 </div>
 

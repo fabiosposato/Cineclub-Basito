@@ -144,7 +144,10 @@ export function dateBlockHtml(week, calendarButton) {
                 <span class="shrink-0 rounded-full border border-sky-500/40 bg-sky-500/15 px-2 py-0.5 text-[10px] font-bold text-sky-300">Da confermare · ${t.si.length}/${t.needed} sì</span>
             </div>
             ${buttons}
-            <p class="text-[11px] leading-relaxed text-zinc-400">Ci sono: ${namesOf(t.si)} · No: ${namesOf(t.no)} · Forse: ${namesOf(t.forse)}</p>
+            <p class="text-[11px] leading-relaxed text-zinc-400">${[
+                ["✅ Ci sono", t.si], ["❌ No", t.no], ["🤔 Forse", t.forse]
+            ].filter(([, list]) => list.length).map(([label, list]) => `${label}: ${namesOf(list)}`).join(" · ") || "Ancora nessuna risposta."}
+                ${t.missing.length ? `<br><span class="text-zinc-500">⏳ Non ha ancora risposto: ${namesOf(t.missing)}</span>` : ""}</p>
             <div class="flex items-center justify-between gap-2">
                 <span class="text-[10px] text-zinc-500">Si conferma da sola con ${t.needed} sì su ${st.members.length}.</span>
                 <span class="flex shrink-0 items-center gap-1">

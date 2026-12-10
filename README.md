@@ -114,11 +114,23 @@ forma `#invito=STANZA.CODICE`.
   caselle vere: per gli account con un'email inventata (per esempio `@cineclub.local`) la password si reimposta da
   Firebase Console (Authentication, Users), oppure prima si cambia l'email con una vera.
 
-### Togliere un membro
-Impostazioni della stanza, ✕ accanto al nome, **Salva stanza**. La persona perde subito l'accesso a quella stanza (le altre
-restano); i suoi voti passati restano nello storico. Se ci sono inviti ancora attivi conviene revocarli, perché con un
-invito valido si può rientrare. L'account resta su Firebase: per cancellarlo del tutto, Firebase Console,
-Authentication, Users.
+### Togliere, bloccare, eliminare
+- **Togliere dalla stanza:** impostazioni della stanza, ✕ accanto al nome, **Salva stanza**. La persona perde subito
+  l'accesso a quella stanza (le altre restano); i suoi voti passati restano nello storico. Con un invito ancora valido
+  però potrebbe rientrare: per evitarlo bloccala o chiudi la stanza.
+- **Bloccare:** chi è stato tolto compare in **Usciti dalla stanza**; **⛔ Blocca** e poi **Salva stanza**. Non può
+  rientrare nemmeno con un link valido. Si sblocca dalla lista **Bloccati**.
+- **Chiudere la stanza:** casella **Stanza chiusa ai nuovi ingressi** nella sezione Inviti (vale subito). Nessuno entra
+  più, nemmeno con i link già mandati; chi è dentro resta. Togliendo la spunta i link ancora validi tornano a funzionare.
+- **Eliminare l'account (solo super admin):** pannello 🛡️, 🗑 accanto all'utente. Prima va tolto da tutte le stanze.
+  Toglie l'accesso, libera lo username e cancella i suoi consigli salvati e le impostazioni delle notifiche; voti e
+  serate passate restano come "Ex membro". Lo fa il servizio Cloudflare con l'account di servizio. Se la persona si
+  registra di nuovo con la stessa email è un account nuovo: per tenerla fuori, stanza chiusa.
+
+### Promemoria (solo super admin)
+Sulla card di una serata non ancora vista c'è **🔔 Avvisa**: rimanda la notifica con lo stato attuale (film, data,
+"Ci sei?") ai membri, secondo le scelte di ciascuno. Se la data è da confermare va solo a chi non ha ancora risposto.
+Al massimo una volta ogni 30 minuti per serata.
 
 ### Turni
 L'ordine dei membri nelle impostazioni è l'ordine di rotazione. Quando lo cambi, l'app ricalcola il turno solo delle

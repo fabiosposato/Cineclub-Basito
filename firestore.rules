@@ -9,7 +9,8 @@ rules_version = '2';
 //   users/{uid}/notifications/settings     scelte sulle notifiche e token dei dispositivi (solo suoi)
 //   rooms/{roomId}/weeks/{weekId}/rsvp/{uid}  risposte "Ci sei?" alla data proposta
 //   usernames/{nameKey}                 uid: tiene gli username unici
-//   rooms/{roomId}                      clubName, members [uid in ordine di rotazione], admins [uid dei subadmin]
+//   rooms/{roomId}                      clubName, members [uid in ordine di rotazione], admins [uid dei subadmin],
+//                                       joinsClosed (true = nessuno entra più con i link), blocked [uid che non possono rientrare]
 //   rooms/{roomId}/profiles/{uid}       inviteCode, joinedAt (prova d'ingresso con l'invito; "name" solo nei vecchi profili)
 //   rooms/{roomId}/invites/{code}       createdBy, createdAt, expiresAt, revoked, roomName
 //   rooms/{roomId}/weeks/{weekId}       startDate (AAAA-MM-GG), proposerUid, movieTitle, eventDate, eventTime, notes, status,
@@ -171,7 +172,14 @@ service cloud.firestore {
         return validClubName(d.clubName)
           && d.members is list
           && d.admins is list
-          && d.members.hasAll(d.admins);
+          && d.members.hasAll(d.admins)
+          && d.get('joinsClosed', false) is bool
+          && d.get('blocked', []) is list && d.get('blocked', []).size() <= 200;
+      }
+      // Stanza aperta ai nuovi ingressi e utente non bloccato.
+      function canEnter(d) {
+        return d.get('joinsClosed', false) != true
+          && !(request.auth.uid in d.get('blocked', []));
       }
 
       // Un utente con un invito valido aggiunge solo sé stesso in fondo alla lista membri,
@@ -179,6 +187,7 @@ service cloud.firestore {
       function isJoining() {
         return signedIn()
           && !(request.auth.uid in resource.data.members)
+          && canEnter(resource.data)
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members'])
           && request.resource.data.members == resource.data.members.concat([request.auth.uid])
           && existsAfter(profileAfterPath())
@@ -191,12 +200,12 @@ service cloud.firestore {
 
       allow create: if isSuperAdmin() && validRoom(request.resource.data);
 
-      // Il subadmin cambia nome e membri (ordine, chi togliere) ma non la lista dei subadmin.
+      // Il subadmin cambia nome, membri (ordine, chi togliere), chiusura e bloccati, ma non la lista dei subadmin.
       allow update: if (isSuperAdmin() && validRoom(request.resource.data))
         || (isRoomAdmin()
           && validRoom(request.resource.data)
           && request.resource.data.admins == resource.data.admins
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['clubName', 'members']))
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['clubName', 'members', 'joinsClosed', 'blocked']))
         || isJoining();
 
       allow delete: if isSuperAdmin();
@@ -205,7 +214,8 @@ service cloud.firestore {
         allow read: if canView() || (signedIn() && request.auth.uid == uid);
 
         allow create: if signedIn() && request.auth.uid == uid
-          && (isSuperAdmin() || isMember() || validInvite(request.resource.data.inviteCode));
+          && (isSuperAdmin() || isMember()
+            || (validInvite(request.resource.data.inviteCode) && canEnter(room())));
 
         // Si cambia solo il codice invito (rientro in una stanza). Il vecchio "name" resta com'è:
         // ora il nome vero è lo username in users/{uid}.
@@ -220,6 +230,7 @@ service cloud.firestore {
         allow get: if signedIn();
         allow list: if canManage();
         allow create: if canManage()
+          && room().get('joinsClosed', false) != true
           && request.resource.data.revoked == false
           && request.resource.data.expiresAt is timestamp
           && request.resource.data.createdBy == request.auth.uid;

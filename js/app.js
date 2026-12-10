@@ -40,7 +40,7 @@ import { initSerate, syncSerate, stopSerate, dateBlockHtml, answerOwnProposal, s
 import { nextDateStatus } from "./serate-logica.js";
 import { initNotifiche, watchNotificationSettings, stopNotificationSettings, renderNotifyBox, changedKinds, notifyOthers, notificheActions } from "./notifiche.js";
 import { initConsigliami, renderConsigliami, renderSuggestBox, renderSavedSuggestions, clearSuggestResults, consigliamiActions } from "./consigliami.js";
-import { initTmdb, tmdbActions, setMovieField, readMovieField, movieFieldReady, weekMovieHtml, thumbHtml } from "./tmdb.js";
+import { initTmdb, tmdbActions, setMovieField, readMovieField, movieFieldReady, weekMovieHtml, thumbHtml, api } from "./tmdb.js";
 
 // ---------------------------------------------------------------------------
 // Firebase
@@ -97,6 +97,7 @@ function emptyState() {
         preferRoomId: null,     // stanza da aprire appena compare (appena creata o appena entrato)
         names: {},              // uid -> username
         legacyNames: {},        // uid -> nome scelto prima degli username unici
+        profileIds: [],         // uid di chi è entrato almeno una volta nella stanza aperta (per gli "usciti")
         weeks: [],
         ratings: [],
         invites: [],
@@ -155,6 +156,8 @@ const canManage = () => isSuperAdmin() || isRoomAdmin();
 const canView = () => isSuperAdmin() || isMember();
 const memberName = (memberUid) => state.names[memberUid] || state.legacyNames[memberUid] || (memberUid ? "Ex membro" : "Nessuno");
 const myName = () => state.me?.name || memberName(uid());
+const roomBlocked = (r) => (Array.isArray(r?.blocked) ? r.blocked.filter((u) => typeof u === "string") : []);
+const roomClosed = (r) => r?.joinsClosed === true;
 
 // ---------------------------------------------------------------------------
 // Utilità
@@ -838,7 +841,7 @@ async function joinWithInvite(invite) {
     } catch (err) {
         console.error("Ingresso con invito non riuscito:", err);
         setPendingInvite(null);
-        state.gateMessage = "Non sono riuscito a farti entrare. Il link potrebbe non essere più valido: chiedine uno nuovo.";
+        state.gateMessage = "Non sono riuscito a farti entrare: il link non è più valido o la stanza non accetta nuovi ingressi. Chiedi a chi gestisce la stanza.";
         showToast(state.gateMessage);
     } finally {
         state.joining = false;
@@ -855,6 +858,7 @@ function selectRoom(roomId) {
     state.ratings = [];
     state.invites = [];
     state.legacyNames = {};
+    state.profileIds = [];
     state.loaded = { weeks: false, ratings: false };
     state.selectedVoteWeekId = null;
     state.voteOnBehalfOf = null;
@@ -883,6 +887,7 @@ function startRoomListeners(roomId) {
     unsub.profiles = onSnapshot(roomCol(roomId, "profiles"), (snap) => {
         if (!current()) return;
         state.legacyNames = {};
+        state.profileIds = snap.docs.map((d) => d.id);
         snap.forEach((d) => { if (d.data().name) state.legacyNames[d.id] = d.data().name; });
         renderApp();
     }, listenerError);
@@ -908,8 +913,9 @@ function syncNameListeners() {
     const wanted = new Set([
         ...room().members,
         ...state.weeks.map((w) => w.proposerUid),
-        ...state.ratings.map((r) => r.uid)
-    ].filter(Boolean));
+        ...state.ratings.map((r) => r.uid),
+        ...(canManage() ? [...state.profileIds, ...roomBlocked(room())] : [])
+    ].filter((u) => typeof u === "string" && u));
     wanted.forEach((u) => {
         if (nameUnsubs[u]) return;
         nameUnsubs[u] = onSnapshot(doc(usersCol, u), (snap) => {
@@ -1034,6 +1040,7 @@ function weekCard(week, number, isCurrent) {
         <div class="flex items-center justify-between gap-2 border-t border-zinc-800/80 pt-2">
             <span class="text-[11px] text-zinc-500">${stats.count ? `Media ${stats.avg.toFixed(1)} su ${stats.count} ${stats.count === 1 ? "voto" : "voti"}` : ""}</span>
             <div class="flex items-center gap-2">
+                ${isSuperAdmin() && week.status !== "visto" && (movie || when) ? `<button type="button" data-action="remind-week" data-week="${escapeHtml(week.id)}" title="Rimanda la notifica di questa serata" aria-label="Avvisa di nuovo" class="btn-secondary py-1.5">🔔 Avvisa</button>` : ""}
                 ${week.status === "visto" && movie ? `<button type="button" data-action="jump-to-vote" data-week="${escapeHtml(week.id)}" class="btn-secondary py-1.5 text-amber-400">★ Vota</button>` : ""}
                 ${canEdit ? `<button type="button" data-action="edit-week" data-week="${escapeHtml(week.id)}" class="btn-secondary py-1.5">${movie ? "Modifica" : "+ Proponi film"}</button>` : ""}
             </div>
@@ -1739,7 +1746,8 @@ function openSettings() {
 
     if (manage) {
         $("settings-club-name").value = r.clubName || "";
-        state.settingsDraft = { members: [...r.members], admins: [...(r.admins || [])] };
+        state.settingsDraft = { members: [...r.members], admins: [...(r.admins || [])], blocked: roomBlocked(r), original: [...r.members] };
+        renderJoinsClosed();
         $("settings-admin-hint").textContent = isSuperAdmin()
             ? "L'ordine decide la rotazione. Salvando, i turni delle settimane future ancora vuote vengono ricalcolati. 👑 = subadmin di questa stanza (tocca per nominarlo o toglierlo), ✎ = cambia username."
             : "L'ordine decide la rotazione. Salvando, i turni delle settimane future ancora vuote vengono ricalcolati. 👑 = subadmin: li nomina il super admin.";
@@ -1759,6 +1767,7 @@ function renderSettingsMembers() {
     const sup = isSuperAdmin();
     if (draft.members.length === 0) {
         $("settings-members").innerHTML = `<p class="rounded-xl border border-dashed border-zinc-700 p-3 text-center text-[11px] text-zinc-500">Nessun membro: crea un link d'invito qui sotto.</p>`;
+        renderSettingsFormer();
         return;
     }
     $("settings-members").innerHTML = draft.members.map((m, i) => {
@@ -1779,6 +1788,59 @@ function renderSettingsMembers() {
             <button type="button" data-action="member-remove" data-index="${i}" ${canRemove ? "" : "disabled"} title="Togli dalla stanza" aria-label="Togli dalla stanza" class="rounded-lg px-1.5 py-1 text-zinc-500 hover:text-rose-400 disabled:opacity-30">✕</button>
         </div>`;
     }).join("");
+    renderSettingsFormer();
+}
+
+// Chi è uscito (o è stato tolto) e può essere bloccato, e chi è già bloccato.
+function renderSettingsFormer() {
+    const draft = state.settingsDraft;
+    if (!draft) return;
+    const former = [...new Set([...state.profileIds, ...draft.original])]
+        .filter((u) => u !== uid() && !draft.members.includes(u) && !draft.blocked.includes(u));
+    const row = (u, action, label, cls) => `
+        <div class="flex items-center justify-between gap-2 rounded-xl border border-zinc-800 bg-zinc-800/30 px-2.5 py-1.5">
+            <span class="min-w-0 truncate text-sm text-zinc-300">${escapeHtml(memberName(u))}</span>
+            <button type="button" data-action="${action}" data-uid="${escapeHtml(u)}" class="shrink-0 rounded-lg px-2 py-1 text-[11px] font-semibold ${cls}">${label}</button>
+        </div>`;
+    $("settings-former-box").hidden = former.length === 0;
+    $("settings-former").innerHTML = former.map((u) => row(u, "member-block", "⛔ Blocca", "text-rose-400 hover:bg-rose-950/60")).join("");
+    $("settings-blocked-box").hidden = draft.blocked.length === 0;
+    $("settings-blocked").innerHTML = draft.blocked.map((u) => row(u, "member-unblock", "Sblocca", "text-zinc-300 hover:bg-zinc-700/70")).join("");
+}
+
+function blockDraftUser(action, target) {
+    const draft = state.settingsDraft;
+    if (!draft || typeof target !== "string" || target === uid()) return;
+    if (action === "member-block" && !draft.members.includes(target) && !draft.blocked.includes(target)) {
+        draft.blocked = [...draft.blocked, target];
+    } else if (action === "member-unblock") {
+        draft.blocked = draft.blocked.filter((u) => u !== target);
+    }
+    renderSettingsFormer();
+}
+
+function renderJoinsClosed() {
+    const closed = roomClosed(room());
+    $("settings-joins-closed").checked = closed;
+    $("create-invite-btn").disabled = closed;
+    $("invites-closed-hint").hidden = !closed;
+}
+
+async function toggleJoinsClosed(closed) {
+    if (!canManage() || !room()) return;
+    const box = $("settings-joins-closed");
+    box.disabled = true;
+    try {
+        await updateDoc(roomDoc(state.roomId), { joinsClosed: closed });
+        showToast(closed ? "Stanza chiusa: nessuno può più entrare con i link" : "Stanza riaperta: i link attivi funzionano di nuovo");
+    } catch (err) {
+        console.error(err);
+        box.checked = !closed;
+        showToast("Non sono riuscito a cambiare l'apertura. Controlla che le regole Firestore siano pubblicate.");
+    } finally {
+        box.disabled = false;
+        renderJoinsClosed();
+    }
 }
 
 function editDraftMember(action, index) {
@@ -1803,6 +1865,8 @@ async function saveSettings() {
     if (!canManage() || !state.settingsDraft) return;
     const clubName = $("settings-club-name").value.trim() || "Cineclub";
     const { members, admins } = state.settingsDraft;
+    // Chi è di nuovo membro non resta tra i bloccati.
+    const blocked = state.settingsDraft.blocked.filter((u) => !members.includes(u));
     const roomId = state.roomId;
     const weeksCol = roomCol(roomId, "weeks");
 
@@ -1821,7 +1885,12 @@ async function saveSettings() {
         }
     });
     // Solo il super admin cambia i subadmin.
-    batch.update(roomDoc(roomId), isSuperAdmin() ? { clubName, members, admins } : { clubName, members });
+    // "blocked" si scrive solo se cambia: così il salvataggio funziona anche con le regole di prima.
+    const before = roomBlocked(room());
+    const blockedChanged = blocked.length !== before.length || blocked.some((u) => !before.includes(u));
+    const update = isSuperAdmin() ? { clubName, members, admins } : { clubName, members };
+    if (blockedChanged) update.blocked = blocked;
+    batch.update(roomDoc(roomId), update);
 
     closeModal("settings-modal");
     try {
@@ -1867,6 +1936,10 @@ function renderInvites() {
 
 async function createInvite() {
     if (!canManage()) return;
+    if (roomClosed(room())) {
+        showToast("La stanza è chiusa ai nuovi ingressi: riaprila per creare un link.");
+        return;
+    }
     const code = randomCode();
     try {
         await setDoc(doc(roomCol(state.roomId, "invites"), code), {
@@ -1990,7 +2063,10 @@ function renderSuperAdmin() {
                     <div class="truncate text-sm font-semibold text-zinc-100">${escapeHtml(u.name)}${u.uid === uid() ? " (tu)" : ""}</div>
                     <div class="truncate text-[11px] text-zinc-500">${where.length ? escapeHtml(where.join(", ")) : "In nessuna stanza"}</div>
                 </div>
-                <button type="button" data-action="rename-user" data-uid="${escapeHtml(u.uid)}" class="btn-secondary shrink-0 py-1.5">✎ Username</button>
+                <div class="flex shrink-0 gap-1.5">
+                    <button type="button" data-action="rename-user" data-uid="${escapeHtml(u.uid)}" class="btn-secondary py-1.5">✎ Username</button>
+                    ${u.uid === uid() ? "" : `<button type="button" data-action="delete-user" data-uid="${escapeHtml(u.uid)}" title="Elimina account" aria-label="Elimina account" class="rounded-xl border border-zinc-700 bg-zinc-800 px-2.5 text-xs text-zinc-400 transition hover:bg-rose-950/80 hover:text-rose-400">🗑</button>`}
+                </div>
             </div>`;
         }).join("");
 }
@@ -2058,6 +2134,56 @@ function requestDeleteRoom(roomId) {
     );
 }
 
+const WORKER_ERRORS = {
+    forbidden: "Solo il super admin può farlo.",
+    too_soon: "Hai già mandato un promemoria per questa serata da poco: riprova tra mezz'ora.",
+    offline: "Sei offline: riprova quando torna la connessione.",
+    disabled: "Il servizio Cloudflare non è configurato.",
+    upstream: "Il servizio non ha risposto. Controlla la configurazione su Cloudflare e riprova."
+};
+const workerError = (err) => WORKER_ERRORS[err?.code] || "Qualcosa è andato storto. Riprova.";
+
+function requestDeleteUser(target) {
+    if (!isSuperAdmin() || !target || target === uid()) return;
+    const name = memberName(target);
+    const inRooms = roomList().filter((r) => r.members.includes(target));
+    if (inRooms.length) {
+        showToast(`${name} è ancora in "${inRooms[0].clubName || "Stanza"}": prima toglilo dalla stanza (ingranaggio), così i turni si ricalcolano.`);
+        return;
+    }
+    confirmAction(
+        "Elimina account",
+        `Vuoi eliminare davvero l'account di ${name}? Non potrà più accedere, lo username torna libero e spariscono i suoi consigli salvati. Voti e serate passate restano nello storico come "Ex membro". Non si può annullare. Se si registra di nuovo con la stessa email sarà un account nuovo: per tenerlo fuori chiudi la stanza ai nuovi ingressi.`,
+        "Elimina",
+        async () => {
+            try {
+                await api("/admin/delete-user", { body: { uid: target } });
+                showToast(`Account di ${name} eliminato`);
+            } catch (err) {
+                console.error(err);
+                showToast(`Eliminazione non riuscita. ${workerError(err)}`);
+            }
+        }
+    );
+}
+
+async function remindWeek(weekId, button) {
+    if (!isSuperAdmin() || !state.roomId) return;
+    const roomId = state.roomId;
+    if (button) button.disabled = true;
+    try {
+        const res = await api("/admin/remind", { body: { roomId, weekId } });
+        if (res.reason === "nothing") showToast("Niente da ricordare per questa serata.");
+        else if (res.reason === "everyone_answered") showToast("Hanno già risposto tutti alla data proposta.");
+        else showToast(res.sent ? `Promemoria mandato (${res.sent} ${res.sent === 1 ? "dispositivo" : "dispositivi"})` : "Promemoria pronto, ma nessuno ha ancora attivato le notifiche.");
+    } catch (err) {
+        console.error(err);
+        showToast(workerError(err));
+    } finally {
+        if (button) button.disabled = false;
+    }
+}
+
 // --- Installazione PWA -----------------------------------------------------
 
 let deferredInstallPrompt = null;
@@ -2111,6 +2237,10 @@ const actions = {
     },
     "delete-room": (el) => requestDeleteRoom(el.dataset.room),
     "rename-user": (el) => openRename(el.dataset.uid),
+    "delete-user": (el) => requestDeleteUser(el.dataset.uid),
+    "remind-week": (el) => remindWeek(el.dataset.week, el),
+    "member-block": (el) => blockDraftUser("member-block", el.dataset.uid),
+    "member-unblock": (el) => blockDraftUser("member-unblock", el.dataset.uid),
     "open-install": () => {
         $("share-url-input").value = appBaseUrl();
         openModal("install-modal");
@@ -2180,6 +2310,7 @@ $("vote-week-select").addEventListener("change", (e) => {
 });
 
 // Scelta la data, se l'ora è vuota propongo le 21:00.
+$("settings-joins-closed").addEventListener("change", (e) => toggleJoinsClosed(e.target.checked));
 $("edit-week-date").addEventListener("change", (e) => {
     if (e.target.value && !$("edit-week-time").value) $("edit-week-time").value = "21:00";
 });

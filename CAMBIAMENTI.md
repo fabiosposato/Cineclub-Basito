@@ -5,6 +5,36 @@ L'ultimo giro di lavoro è sul branch `notifiche`; più sotto ci sono i giri pre
 
 ---
 
+## Stanza chiusa, utenti bloccati, account eliminati, promemoria
+
+### Cosa c'è di nuovo
+- **Stanza chiusa ai nuovi ingressi** (impostazioni della stanza, sezione Inviti): nessuno entra più, nemmeno con un
+  link già mandato. Chi è dentro resta. Si riapre togliendo la spunta.
+- **Blocco:** chi è uscito o è stato tolto compare in "Usciti dalla stanza" con **⛔ Blocca**; un bloccato non rientra
+  nemmeno con un link valido. Lo possono fare super admin e subadmin.
+- **Eliminare un account** (solo super admin, pannello 🛡️ → 🗑): toglie l'accesso, libera lo username, cancella
+  consigli salvati e impostazioni delle notifiche. Voti e serate passate restano come "Ex membro". Funziona solo per
+  chi non è più in nessuna stanza (prima va tolto, così i turni si ricalcolano).
+- **🔔 Avvisa** (solo super admin, sulla card): rimanda la notifica della serata, per sollecitare o per le serate
+  proposte prima che esistessero le notifiche. Con la data da confermare va solo a chi non ha risposto. Una volta ogni
+  30 minuti per serata.
+- Sulla card della data da confermare ora si vede anche **chi non ha ancora risposto**.
+
+### Cosa devi fare tu
+Niente in più: stesse regole da pubblicare e stesso Worker da aggiornare delle notifiche (serve l'account di
+servizio anche qui).
+
+### Come l'abbiamo provata
+- **Servizio:** 8 test nuovi (solo il super admin con email verificata, non se stesso, accesso tolto e dati puliti,
+  account già eliminato, errore di Google senza toccare i dati, username passato a un altro non liberato; promemoria
+  con titolo "🔔 Promemoria", doppio tocco fermato, solo a chi non ha risposto, niente per serate viste).
+- **App nel browser:** card con chi non ha risposto, tasto 🔔, usciti/bloccati/sblocca, salvataggio, chiusura e
+  riapertura con "Crea invito" spento, eliminazione con conferma e rifiuto per chi è ancora in una stanza.
+- **Regole:** 5 test nuovi in `test/regole.test.mjs` (ingresso normale, stanza chiusa, bloccato, chi può chiudere,
+  niente inviti a stanza chiusa). Le stanze di oggi, senza i campi nuovi, si comportano come prima.
+
+---
+
 ## Date da confermare ("Ci sei?")
 
 ### Cosa c'è di nuovo

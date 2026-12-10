@@ -979,3 +979,143 @@ test("/notify: conferma dell'admin -> notifica di conferma, non quella di propos
     assert.ok(pushes.length > 0);
     assert.ok(pushes.every((m) => m.webpush.data.title.startsWith("✅ Serata confermata") && !m.webpush.data.rsvp));
 });
+
+// --- POST /admin/delete-user ------------------------------------------------------
+
+let authDeletes;
+let commits;
+let authDeleteStatus;
+function setupDelete() {
+    setupNotify();
+    authDeletes = []; commits = []; authDeleteStatus = 200;
+    fsData = {
+        "rooms/r1": { clubName: "Amici", members: ["utente-123", "spo", "giulia"], admins: ["spo"] },
+        "rooms/r2": { clubName: "Altri", members: ["giulia"], admins: [] },
+        "users/spo": { name: "Spo", nameKey: "spo" },
+        "usernames/spo": { uid: "spo" },
+        "users/spo/savedSuggestions/27205": { title: "Inception" }
+    };
+}
+
+const fetchBeforeDelete = globalThis.fetch;
+globalThis.fetch = async (input, init = {}) => {
+    const url = typeof input === "string" ? input : input.url;
+    if (url.startsWith("https://identitytoolkit.googleapis.com/")) {
+        assert.equal(init.headers.Authorization, "Bearer google-access");
+        authDeletes.push(JSON.parse(init.body).localId);
+        if (authDeleteStatus === 400) return jsonResponse({ error: { message: "USER_NOT_FOUND" } }, 400);
+        if (authDeleteStatus !== 200) return jsonResponse({ error: { message: "PERMISSION_DENIED" } }, authDeleteStatus);
+        return jsonResponse({ kind: "identitytoolkit#DeleteAccountResponse" });
+    }
+    if (url.endsWith(":commit") && authDeletes) {
+        commits.push(...JSON.parse(init.body).writes);
+        return jsonResponse({});
+    }
+    const list = url.match(/\/documents\/((?:[^/?]+\/[^/?]+\/)*[^/?]+)\?pageSize=300$/);
+    if (list && !init.method) {
+        const prefix = `${list[1]}/`;
+        const depth = prefix.split("/").length;
+        const documents = Object.keys(fsData).filter((k) => k.startsWith(prefix) && k.split("/").length === depth).map((k) => fsDoc(k, fsData[k]).found);
+        return jsonResponse({ documents });
+    }
+    return fetchBeforeDelete(input, init);
+};
+
+const SUPER = { email: "mattifabi@gmail.com", email_verified: true };
+
+test("/admin/delete-user: solo il super admin con email verificata", async () => {
+    setupDelete();
+    const e = notifyEnv();
+    const normal = await post("/admin/delete-user", { uid: "spo" }, { token: await signToken(), e });
+    assert.equal(normal.status, 403);
+    const unverified = await post("/admin/delete-user", { uid: "spo" }, { token: await signToken(claims({ ...SUPER, email_verified: false })), e });
+    assert.equal(unverified.status, 403);
+    assert.equal(authDeletes.length, 0);
+    const self = await post("/admin/delete-user", { uid: "utente-123" }, { token: await signToken(claims(SUPER)), e });
+    assert.equal(self.status, 400);
+    const bad = await post("/admin/delete-user", { uid: "../rooms" }, { token: await signToken(claims(SUPER)), e });
+    assert.equal(bad.status, 400);
+});
+
+test("/admin/delete-user: toglie accesso, username, dati personali e posto nelle stanze", async () => {
+    setupDelete();
+    const res = await post("/admin/delete-user", { uid: "spo" }, { token: await signToken(claims(SUPER)), e: notifyEnv() });
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.body, { ok: true, rooms: 1 });
+    assert.deepEqual(authDeletes, ["spo"]);
+    const deleted = commits.filter((w) => w.delete).map((w) => w.delete.slice(FS.length + 1)).sort();
+    assert.deepEqual(deleted, [
+        "rooms/r1/profiles/spo", "rooms/r2/profiles/spo", "usernames/spo", "users/spo",
+        "users/spo/notifications/settings", "users/spo/savedSuggestions/27205"
+    ]);
+    const transforms = commits.filter((w) => w.transform);
+    assert.equal(transforms.length, 1, "solo la stanza dove era membro");
+    assert.match(transforms[0].transform.document, /rooms\/r1$/);
+    assert.deepEqual(transforms[0].transform.fieldTransforms.map((t) => t.fieldPath), ["members", "admins"]);
+});
+
+test("/admin/delete-user: account già eliminato -> pulisce lo stesso; errore vero -> 502", async () => {
+    setupDelete();
+    authDeleteStatus = 400;
+    const again = await post("/admin/delete-user", { uid: "spo" }, { token: await signToken(claims(SUPER)), e: notifyEnv() });
+    assert.equal(again.status, 200);
+    setupDelete();
+    authDeleteStatus = 403;
+    const denied = await post("/admin/delete-user", { uid: "spo" }, { token: await signToken(claims(SUPER)), e: notifyEnv() });
+    assert.equal(denied.status, 502);
+    assert.equal(commits.length, 0, "senza togliere l'accesso non tocca i dati");
+});
+
+test("/admin/delete-user: lo username passato a un altro non viene liberato", async () => {
+    setupDelete();
+    fsData["usernames/spo"] = { uid: "giulia" };
+    await post("/admin/delete-user", { uid: "spo" }, { token: await signToken(claims(SUPER)), e: notifyEnv() });
+    assert.ok(!commits.some((w) => w.delete && w.delete.endsWith("usernames/spo")));
+});
+
+// --- POST /admin/remind -----------------------------------------------------------
+
+test("/admin/remind: solo super admin; manda lo stato attuale con 'Promemoria'", async () => {
+    setupNotify();
+    const e = notifyEnv();
+    const no = await post("/admin/remind", { roomId: "r1", weekId: "w1" }, { token: await signToken(), e });
+    assert.equal(no.status, 403);
+    const res = await post("/admin/remind", { roomId: "r1", weekId: "w1" }, { token: await signToken(claims(SUPER)), e });
+    assert.equal(res.status, 200);
+    const byToken = Object.fromEntries(pushes.map((m) => [m.token, m.webpush.data]));
+    assert.equal(byToken["tok-marco-1"].title, "🔔 Promemoria: Fabio propone «Dune»");
+    assert.equal(byToken["tok-marco-1"].silent, "0");
+    assert.match(byToken["tok-giulia"].title, /^🔔 Promemoria: Serata di Fabio/);
+    // Dopo il sollecito, risalvare la stessa serata non rimanda nulla.
+    pushes = [];
+    const after = await post("/notify", { roomId: "r1", weekId: "w1", kinds: ["film", "date"] }, { token: await signToken(), e });
+    assert.equal(after.body.sent, 0);
+});
+
+test("/admin/remind: due tocchi di fila -> il secondo è fermato", async () => {
+    setupNotify();
+    const e = notifyEnv();
+    const token = await signToken(claims(SUPER));
+    await post("/admin/remind", { roomId: "r1", weekId: "w1" }, { token, e });
+    const again = await post("/admin/remind", { roomId: "r1", weekId: "w1" }, { token, e });
+    assert.equal(again.status, 429);
+    assert.equal(again.body.error, "too_soon");
+});
+
+test("/admin/remind: data da confermare -> solo a chi non ha risposto, con i pulsanti", async () => {
+    setupNotify();
+    proposeWeek();
+    fsData["rooms/r1/weeks/w1/rsvp/marco"] = { answer: "no", date: "2026-12-17", time: "21:00" };
+    const res = await post("/admin/remind", { roomId: "r1", weekId: "w1" }, { token: await signToken(claims(SUPER)), e: notifyEnv() });
+    assert.equal(res.body.recipients, 2, "giulia e luca");
+    assert.deepEqual(pushes.map((m) => m.token), ["tok-giulia"]);
+    assert.equal(pushes[0].webpush.data.rsvp, "1");
+});
+
+test("/admin/remind: serata già vista o vuota -> niente", async () => {
+    setupNotify();
+    fsData["rooms/r1/weeks/w1"].status = "visto";
+    const res = await post("/admin/remind", { roomId: "r1", weekId: "w1" }, { token: await signToken(claims(SUPER)), e: notifyEnv() });
+    assert.deepEqual(res.body, { sent: 0, reason: "nothing" });
+    assert.equal(pushes.length, 0);
+});

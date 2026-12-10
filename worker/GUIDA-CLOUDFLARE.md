@@ -98,6 +98,10 @@ un film come visto. Senza, il resto funziona e nel profilo le notifiche risultan
 
 Se le notifiche non arrivano, nei registri del Worker (Observability) cerca "account di servizio" o "Firestore".
 
+Lo stesso account di servizio serve al super admin per **eliminare un account** (🗑 nel pannello 🛡️) e per i
+**promemoria** (🔔 Avvisa). Il Worker riconosce il super admin dall'email verificata `mattifabi@gmail.com`; se un
+giorno cambia, aggiungi la variabile `SUPER_ADMIN_EMAIL` (e cambia anche `firestore.rules` e `js/firebase-config.js`).
+
 ## 4. Copia l'indirizzo nel Cineclub
 
 1. In alto nella pagina del Worker trovi l'indirizzo pubblico, del tipo `https://cineclub.cineclub-fabio.workers.dev`.

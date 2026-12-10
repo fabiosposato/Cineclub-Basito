@@ -14,7 +14,8 @@
 //   DAILY_AI_LIMIT       variabile: 3 (consigli con descrizione al giorno per utente)
 //   AI                   binding Workers AI
 //   QUOTA                binding KV: contatori giornalieri dei consigli con descrizione (e delle notifiche)
-//   FIREBASE_SERVICE_ACCOUNT  segreto: il file JSON dell'account di servizio Firebase (solo per le notifiche)
+//   FIREBASE_SERVICE_ACCOUNT  segreto: il file JSON dell'account di servizio Firebase (notifiche ed eliminazione utenti)
+//   SUPER_ADMIN_EMAIL    variabile facoltativa: email del super admin (se manca vale quella scritta qui sotto)
 //
 // Endpoint di questa fase:
 //   GET /                pubblico: dice solo che il servizio risponde (per la prova dal browser)
@@ -25,6 +26,8 @@
 //   POST /notify         dopo un salvataggio: avvisa gli altri membri della stanza (notifiche push)
 //   POST /rsvp           dopo una risposta "ci sono?" (dall'app o dai pulsanti della notifica): conferma
 //                        la data quando i sì arrivano ad almeno metà dei membri
+//   POST /admin/remind   solo super admin: rimanda la notifica di una serata (sollecito)
+//   POST /admin/delete-user  solo super admin: elimina davvero un account (accesso, username, dati personali)
 //
 // Ogni richiesta (tranne GET /) porta "Authorization: Bearer <ID token Firebase>".
 // Errori: JSON { "error": codice } con lo stato HTTP giusto.
@@ -81,9 +84,11 @@ async function handleRequest(request, env, ctx) {
         const isSuggest = path === "/suggest";
         const isNotify = path === "/notify";
         const isRsvp = path === "/rsvp";
+        const isDeleteUser = path === "/admin/delete-user";
+        const isRemind = path === "/admin/remind";
         const movieMatch = path.match(/^\/movie\/([^/]+)$/);
-        if (!isSearch && !isRecs && !isSuggest && !isNotify && !isRsvp && !movieMatch) return json({ error: "not_found" }, 404, cors);
-        if (request.method !== (isSuggest || isNotify || isRsvp ? "POST" : "GET")) return json({ error: "method_not_allowed" }, 405, cors);
+        if (!isSearch && !isRecs && !isSuggest && !isNotify && !isRsvp && !isDeleteUser && !isRemind && !movieMatch) return json({ error: "not_found" }, 404, cors);
+        if (request.method !== (isSuggest || isNotify || isRsvp || isDeleteUser || isRemind ? "POST" : "GET")) return json({ error: "method_not_allowed" }, 405, cors);
 
         // I pulsanti della notifica non hanno l'accesso Firebase: portano una chiave firmata dal Worker.
         if (isRsvp && !request.headers.get("Authorization")) return await rsvp(null, request, env, ctx, cors);
@@ -96,6 +101,8 @@ async function handleRequest(request, env, ctx) {
         if (isSuggest) return await suggest(user, request, env, ctx, cors);
         if (isNotify) return await notify(user, request, env, ctx, cors);
         if (isRsvp) return await rsvp(user, request, env, ctx, cors);
+        if (isDeleteUser) return await deleteUser(user, request, env, cors);
+        if (isRemind) return await remind(user, request, env, ctx, cors);
         return await movieDetails(movieMatch[1], request, env, ctx, cors);
     } catch (err) {
         if (err instanceof HttpError) return json({ error: err.code, ...err.extra }, err.status, cors);
@@ -240,7 +247,7 @@ async function verifyFirebaseToken(authorization, env) {
     if (typeof payload.auth_time === "number" && payload.auth_time > now + CLOCK_SKEW) return null;
     if (typeof payload.sub !== "string" || payload.sub.length === 0 || payload.sub.length > 128) return null;
 
-    return { uid: payload.sub };
+    return { uid: payload.sub, email: typeof payload.email === "string" ? payload.email : "", emailVerified: payload.email_verified === true };
 }
 
 // ---------------------------------------------------------------------------
@@ -795,7 +802,7 @@ async function googleAccessToken(env) {
     const now = Math.floor(Date.now() / 1000);
     const unsigned = `${jsonToBase64Url({ alg: "RS256", typ: "JWT" })}.${jsonToBase64Url({
         iss: sa.client_email,
-        scope: "https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/firebase.messaging",
+        scope: "https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/firebase.messaging https://www.googleapis.com/auth/identitytoolkit",
         aud: "https://oauth2.googleapis.com/token",
         iat: now,
         exp: now + 3600
@@ -1012,7 +1019,7 @@ async function rsvpVerify(key, signature, ...parts) {
 }
 
 // Manda le notifiche di una settimana ai destinatari, secondo le loro scelte.
-async function deliver(env, ctx, token, { roomId, weekId, room, week, current, recipients, changed, quiet, fallbackProposer, apiBase }) {
+async function deliver(env, ctx, token, { roomId, weekId, room, week, current, recipients, changed, quiet, fallbackProposer, apiBase, reminder = false }) {
     if (!recipients.length || !changed.length) return 0;
     const proposerUid = typeof week.proposerUid === "string" && SAFE_ID.test(week.proposerUid) ? week.proposerUid : fallbackProposer;
     const paths = [`users/${proposerUid}`, ...recipients.map((uid) => `users/${uid}/notifications/settings`)];
@@ -1036,7 +1043,8 @@ async function deliver(env, ctx, token, { roomId, weekId, room, week, current, r
             proposerName, movie, eventDate: current.eventDate, eventTime: current.eventTime,
             startDate: week.startDate, club, dateStatus: current.dateStatus
         });
-        const data = { title: text.title, body: text.body, tag: `week-${weekId}`, roomId, weekId, silent: quiet ? "1" : "0" };
+        const title = reminder ? `🔔 Promemoria: ${text.title.replace(/^\S+\s+/u, "")}` : text.title;
+        const data = { title, body: text.body, tag: `week-${weekId}`, roomId, weekId, silent: quiet ? "1" : "0" };
         if (asksRsvp && wanted.includes("date")) {
             Object.assign(data, {
                 rsvp: "1", uid, date: current.eventDate, time: current.eventTime, api: apiBase || "",
@@ -1120,6 +1128,68 @@ async function notify(user, request, env, ctx, cors) {
         apiBase: new URL(request.url).origin
     });
     return json({ sent }, 200, cors);
+}
+
+// --- Sollecito manuale del super admin ---
+// Rimanda lo stato attuale della serata (film, data, "Ci sei?") ai membri, secondo le loro scelte.
+// Se la data è da confermare, va solo a chi non ha ancora risposto a quella data.
+// Al massimo una volta ogni 30 minuti per serata, contro i doppi tocchi.
+
+const REMIND_COOLDOWN = 30 * 60;
+
+async function remind(user, request, env, ctx, cors) {
+    if (!isSuperAdminUser(user, env)) return json({ error: "forbidden" }, 403, cors);
+    if (!env.QUOTA || !env.FIREBASE_SERVICE_ACCOUNT) {
+        console.error("Mancano QUOTA o FIREBASE_SERVICE_ACCOUNT: le notifiche non sono configurate");
+        throw new HttpError(502, "upstream");
+    }
+    let body;
+    try {
+        body = await request.json();
+    } catch {
+        throw new HttpError(400, "bad_request");
+    }
+    const { roomId, weekId } = body || {};
+    if (typeof roomId !== "string" || !SAFE_ID.test(roomId) || typeof weekId !== "string" || !SAFE_ID.test(weekId)) {
+        throw new HttpError(400, "bad_request");
+    }
+    const lockKey = `remind:${roomId}:${weekId}`;
+    if (await env.QUOTA.get(lockKey)) throw new HttpError(429, "too_soon");
+
+    const token = await googleAccessToken(env);
+    const roomPath = `rooms/${roomId}`;
+    const weekPath = `rooms/${roomId}/weeks/${weekId}`;
+    const docs = await fsBatchGet(env, token, [roomPath, weekPath]);
+    const room = docs[roomPath];
+    const week = docs[weekPath];
+    if (!room || !week) throw new HttpError(404, "not_found");
+
+    const current = weekSnapshot(week);
+    const changed = [];
+    if (current.status !== "visto") {
+        if (current.movieTitle) changed.push("film");
+        if (current.eventDate) changed.push(current.dateStatus === "confermata" ? "confirmed" : "date");
+    }
+    if (!changed.length) return json({ sent: 0, reason: "nothing" }, 200, cors);
+
+    let recipients = membersOf(room).filter((m) => m !== user.uid);
+    if (current.dateStatus === "proposta") {
+        const rsvps = await fsListRsvps(env, token, roomId, weekId);
+        const answered = new Set(rsvps
+            .filter((r) => r.date === current.eventDate && (r.time || "") === current.eventTime && RSVP_ANSWERS.includes(r.answer))
+            .map((r) => r.uid));
+        recipients = recipients.filter((m) => !answered.has(m));
+    }
+    await env.QUOTA.put(lockKey, "1", { expirationTtl: REMIND_COOLDOWN });
+    // Da qui in poi le modifiche si confrontano con quello che è appena stato mandato.
+    await writeSnapshot(env, roomId, weekId, { ...current, loudAt: Date.now() });
+    if (!recipients.length) return json({ sent: 0, reason: "everyone_answered" }, 200, cors);
+
+    const sent = await deliver(env, ctx, token, {
+        roomId, weekId, room, week, current, recipients, changed, quiet: false,
+        fallbackProposer: user.uid, apiBase: new URL(request.url).origin, reminder: true
+    });
+    return json({ sent, recipients: recipients.length }, 200, cors);
 }
 
 // --- Risposte "ci sei?" e conferma automatica ---
@@ -1230,4 +1300,117 @@ async function rsvp(user, request, env, ctx, cors) {
         changed: ["confirmed"], quiet: false, fallbackProposer: uid
     });
     return json({ ok: true, confirmed: true, yes: tally.yes, needed: tally.needed }, 200, cors);
+}
+
+// ---------------------------------------------------------------------------
+// Eliminazione di un utente (solo super admin)
+// ---------------------------------------------------------------------------
+//
+// Dal sito non si può cancellare l'account di un'altra persona: lo fa qui l'account di servizio.
+// Toglie l'accesso (Firebase Authentication), lo username, i consigli salvati, le impostazioni delle
+// notifiche, il profilo e il posto in tutte le stanze. I voti e le serate passate restano nello storico
+// (al posto del nome si vedrà "Ex membro"). Si può ripetere senza danni.
+
+const SUPER_ADMIN_EMAIL_DEFAULT = "mattifabi@gmail.com";   // come in firestore.rules e js/firebase-config.js
+
+function isSuperAdminUser(user, env) {
+    const wanted = (env.SUPER_ADMIN_EMAIL || SUPER_ADMIN_EMAIL_DEFAULT).trim().toLowerCase();
+    return user.emailVerified === true && user.email.toLowerCase() === wanted;
+}
+
+async function fsListNames(env, token, collectionPath) {
+    const base = fsBase(env.FIREBASE_PROJECT_ID);
+    const response = await fetch(`https://firestore.googleapis.com/v1/${base}/${collectionPath}?pageSize=300`, {
+        headers: { Authorization: `Bearer ${token}` }
+    });
+    if (!response.ok) {
+        console.error(`Firestore ha risposto ${response.status} all'elenco di ${collectionPath.split("/").pop()}`);
+        throw new HttpError(502, "upstream");
+    }
+    const data = await response.json();
+    return (data.documents || []).map((d) => ({ path: d.name.slice(base.length + 1), data: fsFields(d.fields) }));
+}
+
+async function fsCommit(env, token, writes) {
+    const base = fsBase(env.FIREBASE_PROJECT_ID);
+    for (let i = 0; i < writes.length; i += 400) {
+        const response = await fetch(`https://firestore.googleapis.com/v1/${base}:commit`, {
+            method: "POST",
+            headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+            body: JSON.stringify({ writes: writes.slice(i, i + 400) })
+        });
+        if (!response.ok) {
+            console.error(`Firestore ha risposto ${response.status} alla pulizia dei dati`);
+            throw new HttpError(502, "upstream");
+        }
+    }
+}
+
+async function deleteAuthAccount(env, token, uid) {
+    const response = await fetch(`https://identitytoolkit.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/accounts:delete`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ localId: uid })
+    });
+    if (response.ok) return;
+    const text = await response.text().catch(() => "");
+    if (text.includes("USER_NOT_FOUND")) return;   // già eliminato: si continua con la pulizia
+    console.error(`Firebase Authentication ha risposto ${response.status} all'eliminazione`);
+    throw new HttpError(502, "upstream");
+}
+
+async function deleteUser(user, request, env, cors) {
+    if (!isSuperAdminUser(user, env)) return json({ error: "forbidden" }, 403, cors);
+    let body;
+    try {
+        body = await request.json();
+    } catch {
+        return json({ error: "bad_request" }, 400, cors);
+    }
+    const target = body && body.uid;
+    if (typeof target !== "string" || !SAFE_ID.test(target)) return json({ error: "bad_request" }, 400, cors);
+    if (target === user.uid) return json({ error: "cannot_delete_self" }, 400, cors);
+
+    const token = await googleAccessToken(env);
+    await deleteAuthAccount(env, token, target);
+
+    const base = fsBase(env.FIREBASE_PROJECT_ID);
+    const docName = (path) => `${base}/${path}`;
+    const [docs, saved, rooms] = await Promise.all([
+        fsBatchGet(env, token, [`users/${target}`]),
+        fsListNames(env, token, `users/${target}/savedSuggestions`),
+        fsListNames(env, token, "rooms")
+    ]);
+    const nameKey = docs[`users/${target}`]?.nameKey;
+    let usernameOwned = false;
+    if (typeof nameKey === "string" && nameKey && !nameKey.includes("/")) {
+        const owner = await fsBatchGet(env, token, [`usernames/${nameKey}`]);
+        usernameOwned = owner[`usernames/${nameKey}`]?.uid === target;
+    }
+
+    const writes = [
+        ...saved.map((d) => ({ delete: docName(d.path) })),
+        { delete: docName(`users/${target}/notifications/settings`) },
+        { delete: docName(`users/${target}`) }
+    ];
+    if (usernameOwned) writes.push({ delete: docName(`usernames/${nameKey}`) });
+    let roomsLeft = 0;
+    for (const r of rooms) {
+        writes.push({ delete: docName(`${r.path}/profiles/${target}`) });
+        const members = Array.isArray(r.data.members) ? r.data.members : [];
+        const admins = Array.isArray(r.data.admins) ? r.data.admins : [];
+        if (members.includes(target) || admins.includes(target)) {
+            roomsLeft++;
+            const remove = { removeAllFromArray: { values: [{ stringValue: target }] } };
+            writes.push({
+                transform: {
+                    document: docName(r.path),
+                    fieldTransforms: [{ fieldPath: "members", ...remove }, { fieldPath: "admins", ...remove }]
+                },
+                currentDocument: { exists: true }
+            });
+        }
+    }
+    await fsCommit(env, token, writes);
+    return json({ ok: true, rooms: roomsLeft }, 200, cors);
 }

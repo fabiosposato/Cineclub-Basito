@@ -18,6 +18,7 @@ const TS = { __timestamp: true };   // segnaposto per un timestamp
 
 function toValue(v) {
     if (v === TS) return { timestampValue: new Date().toISOString() };
+    if (v && v.__future) return { timestampValue: new Date(Date.now() + 7 * 86400000).toISOString() };
     if (v === null) return { nullValue: null };
     if (Array.isArray(v)) return { arrayValue: { values: v.map(toValue) } };
     if (typeof v === "string") return { stringValue: v };
@@ -296,4 +297,63 @@ test("risposte: dati non validi negati", { skip }, async () => {
     assert.equal(await write(MEMBER, R, { ...RSVP_OK, time: "9" }), DENIED);
     assert.equal(await write(MEMBER, R, { ...RSVP_OK, extra: 1 }), DENIED);
     assert.equal(await write(MEMBER, R, { ...RSVP_OK, time: "" }), OK, "ora facoltativa");
+});
+
+// --- Stanza chiusa e utenti bloccati -----------------------------------------------
+
+const FUTURE = { __future: true };
+const NEWCOMER = "nuovo1";
+
+// Ingresso con invito come fa l'app: profilo con il codice e se stessi in fondo ai membri, insieme.
+async function joinRoom(uid, code = "invito1") {
+    const res = await fetch(`${BASE}:commit`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${tokenFor(uid)}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+            writes: [
+                { update: { name: `${BASE.split("/v1/")[1]}/rooms/r1/profiles/${uid}`, fields: toFields({ inviteCode: code, joinedAt: TS }) } },
+                {
+                    transform: {
+                        document: `${BASE.split("/v1/")[1]}/rooms/r1`,
+                        fieldTransforms: [{ fieldPath: "members", appendMissingElements: { values: [toValue(uid)] } }]
+                    }
+                }
+            ]
+        })
+    });
+    await res.text();
+    return res.status;
+}
+
+async function seedInvite() {
+    await seed("rooms/r1/invites/invito1", { createdBy: ADMIN, createdAt: TS, expiresAt: FUTURE, revoked: false, roomName: "Amici" });
+}
+
+test("ingresso: con un invito valido si entra (come prima)", { skip }, async () => {
+    await seedInvite();
+    assert.equal(await joinRoom(NEWCOMER), OK);
+});
+
+test("ingresso: stanza chiusa -> negato anche con un invito valido", { skip }, async () => {
+    await seedInvite();
+    await seed("rooms/r1", { clubName: "Amici", members: [MEMBER, ADMIN], admins: [ADMIN], joinsClosed: true });
+    assert.equal(await joinRoom(NEWCOMER), DENIED);
+});
+
+test("ingresso: utente bloccato -> negato, gli altri entrano", { skip }, async () => {
+    await seedInvite();
+    await seed("rooms/r1", { clubName: "Amici", members: [MEMBER, ADMIN], admins: [ADMIN], blocked: [NEWCOMER] });
+    assert.equal(await joinRoom(NEWCOMER), DENIED);
+    assert.equal(await joinRoom("altro1"), OK);
+});
+
+test("chiusura e blocchi: il subadmin sì, il membro no", { skip }, async () => {
+    assert.equal(await update(ADMIN, "rooms/r1", { joinsClosed: true, blocked: [NEWCOMER] }), OK);
+    assert.equal(await update(MEMBER, "rooms/r1", { joinsClosed: false }), DENIED);
+    assert.equal(await update(ADMIN, "rooms/r1", { joinsClosed: "si" }), DENIED);
+});
+
+test("stanza chiusa: niente nuovi inviti", { skip }, async () => {
+    await seed("rooms/r1", { clubName: "Amici", members: [MEMBER, ADMIN], admins: [ADMIN], joinsClosed: true });
+    assert.equal(await create(ADMIN, "rooms/r1/invites", "nuovo", { createdBy: ADMIN, createdAt: TS, expiresAt: FUTURE, revoked: false, roomName: "Amici" }), DENIED);
 });

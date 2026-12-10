@@ -24,6 +24,9 @@ export function tally(week, rsvps, members) {
         out[r.answer].push(r.uid);
     }
     out.reached = out.si.length >= out.needed && out.needed > 0;
+    // Chi è nella stanza ma non ha ancora risposto a questa data.
+    const answered = new Set([...out.si, ...out.no, ...out.forse]);
+    out.missing = (members || []).filter((m) => !answered.has(m));
     return out;
 }
 
