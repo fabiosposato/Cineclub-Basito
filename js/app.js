@@ -40,7 +40,7 @@ import { initSerate, syncSerate, stopSerate, dateBlockHtml, answerOwnProposal, s
 import { nextDateStatus } from "./serate-logica.js";
 import { initNotifiche, watchNotificationSettings, stopNotificationSettings, renderNotifyBox, changedKinds, notifyOthers, notificheActions } from "./notifiche.js";
 import { initConsigliami, renderConsigliami, renderSuggestBox, renderSavedSuggestions, clearSuggestResults, consigliamiActions } from "./consigliami.js";
-import { initTmdb, tmdbActions, setMovieField, readMovieField, movieFieldReady, weekMovieHtml, thumbHtml, api } from "./tmdb.js";
+import { initTmdb, tmdbActions, setMovieField, readMovieField, movieFieldReady, weekMovieHtml, thumbHtml, api, stopTrailer } from "./tmdb.js";
 
 // ---------------------------------------------------------------------------
 // Firebase
@@ -1322,6 +1322,7 @@ function openModal(id) {
 function closeModal(id) {
     $(id).hidden = true;
     if (id === "rsvp-modal") onRsvpModalClosed();
+    if (id === "movie-modal") stopTrailer();
 }
 
 function confirmAction(title, description, label, onConfirm) {

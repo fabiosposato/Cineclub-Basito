@@ -5,6 +5,29 @@ L'ultimo giro di lavoro è sul branch `notifiche`; più sotto ci sono i giri pre
 
 ---
 
+## Trailer nella scheda film
+
+### Cosa c'è di nuovo
+- Nella scheda film (dal calendario, dalla ricerca e da Consigliami), sotto la trama, c'è il **trailer**: anteprima
+  con ▶, si guarda dentro la scheda; sotto c'è "Apri su YouTube".
+- Il trailer lo sceglie il servizio da TMDB: prima quello in italiano, poi in inglese; prima i trailer, poi i teaser;
+  a parità quello ufficiale e più recente. Se non ce n'è uno, il riquadro non compare.
+- YouTube si carica solo quando tocchi ▶ (versione "senza cookie"); chiudendo la scheda il video si ferma.
+- Nessuna richiesta in più a TMDB: i video arrivano insieme ai dettagli del film.
+
+### Cosa devi fare tu
+Solo aggiornare il Worker su Cloudflare (incolla `worker/index.js`, Deploy). Niente regole, niente chiavi.
+Finché non lo aggiorni, la scheda resta com'era.
+
+### Come l'abbiamo provata
+- **Servizio:** 2 test nuovi (scelta del trailer per lingua, tipo, ufficiale e data; scarto di video non YouTube,
+  chiavi strane, clip e altre lingue).
+- **App nel browser:** anteprima con lingua e link, lettore caricato solo al tocco, proporzioni 16:9, video fermato
+  con Esc e con la X, niente riquadro senza trailer o con una chiave sospetta, dettagli salvati prima del trailer
+  riscaricati.
+
+---
+
 ## Stanza chiusa, utenti bloccati, account eliminati, promemoria
 
 ### Cosa c'è di nuovo

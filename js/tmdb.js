@@ -176,7 +176,8 @@ function readDetails(id) {
         if (!raw) return null;
         const entry = JSON.parse(raw);
         if (!entry?.data || entry.data.id !== id) return null;
-        return { data: entry.data, fresh: Date.now() - entry.t < DETAILS_TTL_MS };
+        // I dettagli salvati prima del trailer si riscaricano una volta, per prenderlo.
+        return { data: entry.data, fresh: Date.now() - entry.t < DETAILS_TTL_MS && "trailer" in entry.data };
     } catch {
         return null;
     }
@@ -613,6 +614,7 @@ function renderSheet(movie, status) {
                    <p class="text-[11px] text-zinc-500">Trama da TMDB: può contenere qualche anticipazione.</p>`
                 : `<p class="text-sm italic text-zinc-500">Trama non disponibile.</p>`}
         </section>
+        ${trailerHtml(m.trailer)}
         ${m.cast?.length ? `
         <section class="space-y-1.5">
             <h4 class="text-xs font-bold uppercase tracking-wider text-zinc-400">Attori principali</h4>
@@ -635,8 +637,55 @@ function renderSheet(movie, status) {
         <p class="border-t border-zinc-800 pt-3 text-[10px] text-zinc-500">Dati e copertine da <a href="https://www.themoviedb.org/movie/${base.tmdbId}" target="_blank" rel="noopener" class="underline hover:text-zinc-300">TMDB</a>.</p>`;
 }
 
+// --- Trailer -----------------------------------------------------------------
+// Prima si vede solo l'anteprima (un'immagine): YouTube si carica quando si tocca ▶,
+// nella versione "senza cookie". Chiudendo la scheda il video si ferma.
+
+const YOUTUBE_KEY = /^[A-Za-z0-9_-]{11}$/;
+const TRAILER_LANG = { it: "In italiano", en: "In inglese" };
+
+function validTrailer(t) {
+    return t && typeof t.key === "string" && YOUTUBE_KEY.test(t.key) ? t : null;
+}
+
+function trailerHtml(raw) {
+    const t = validTrailer(raw);
+    if (!t) return "";
+    const name = typeof t.name === "string" ? t.name.slice(0, 120) : "";
+    const lang = TRAILER_LANG[t.lang] || "";
+    return `
+        <section class="space-y-1.5">
+            <div class="flex items-baseline justify-between gap-2">
+                <h4 class="text-xs font-bold uppercase tracking-wider text-zinc-400">Trailer</h4>
+                ${lang ? `<span class="text-[11px] text-zinc-500">${lang}</span>` : ""}
+            </div>
+            <div id="trailer-box" class="relative aspect-video w-full overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900">
+                <button type="button" data-action="play-trailer" data-key="${t.key}" aria-label="Guarda il trailer" class="group absolute inset-0 flex items-center justify-center focus-visible:outline-2 focus-visible:outline-amber-500">
+                    <img src="https://i.ytimg.com/vi/${t.key}/hqdefault.jpg" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" class="absolute inset-0 h-full w-full object-cover opacity-80 transition group-hover:opacity-100">
+                    <span class="relative flex h-14 w-14 items-center justify-center rounded-full bg-amber-500 pl-1 text-2xl text-zinc-950 shadow-lg shadow-black/40 transition group-hover:scale-105">▶</span>
+                    ${name ? `<span class="absolute inset-x-0 bottom-0 truncate bg-black/65 px-3 py-1.5 text-left text-[11px] text-zinc-200">${escapeHtml(name)}</span>` : ""}
+                </button>
+            </div>
+            <a href="https://www.youtube.com/watch?v=${t.key}" target="_blank" rel="noopener" class="inline-block text-[11px] text-zinc-400 underline hover:text-zinc-200">Apri su YouTube ↗</a>
+        </section>`;
+}
+
+function playTrailer(el) {
+    const key = el?.dataset.key;
+    const box = $("trailer-box");
+    if (!box || typeof key !== "string" || !YOUTUBE_KEY.test(key)) return;
+    box.innerHTML = `<iframe src="https://www.youtube-nocookie.com/embed/${key}?autoplay=1&playsinline=1&rel=0" title="Trailer" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin" class="absolute inset-0 h-full w-full"></iframe>`;
+}
+
+// Da chiamare quando si chiude la scheda: toglie il lettore, così l'audio si ferma.
+export function stopTrailer() {
+    const frame = $("movie-sheet")?.querySelector("iframe");
+    if (frame) frame.remove();
+}
+
 // Azioni da agganciare alla mappa "actions" di app.js.
 export const tmdbActions = {
+    "play-trailer": (el) => playTrailer(el),
     "open-movie": (el) => openMovieSheetForWeek(el.dataset.week),
     "movie-change": () => changeMovie(),
     "movie-retry": () => loadSheet()

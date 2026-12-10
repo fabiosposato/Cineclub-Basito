@@ -341,8 +341,9 @@ async function movieDetails(rawId, request, env, ctx, cors) {
         throw new HttpError(400, "bad_request");
     }
     const id = Number(rawId);
-    const movie = await cached(request, ctx, `/__cache/movie/${id}`, DETAILS_TTL, async () => {
-        const it = await tmdb(env, `/movie/${id}?language=it-IT&append_to_response=credits`);
+    // "movie2": dal trailer in poi; le risposte vecchie in cache non lo avevano.
+    const movie = await cached(request, ctx, `/__cache/movie2/${id}`, DETAILS_TTL, async () => {
+        const it = await tmdb(env, `/movie/${id}?language=it-IT&append_to_response=credits,videos&include_video_language=it,en,null`);
         let overview = cleanText(it.overview, 3000);
         let overviewLang = overview ? "it" : null;
         if (!overview) {
@@ -371,10 +372,40 @@ async function movieDetails(rawId, request, env, ctx, cors) {
             tagline: cleanText(it.tagline, 300),
             overview,
             overviewLang,
-            posterPath: cleanPosterPath(it.poster_path)
+            posterPath: cleanPosterPath(it.poster_path),
+            trailer: pickTrailer(it.videos?.results)
         };
     });
     return json({ movie }, 200, cors);
+}
+
+// Il trailer da mostrare nella scheda: solo YouTube; prima italiano, poi inglese, poi senza lingua;
+// prima "Trailer" poi "Teaser"; a parità, quello ufficiale e poi il più recente. Nessuno adatto: null.
+const YOUTUBE_KEY = /^[A-Za-z0-9_-]{11}$/;
+const TRAILER_LANGS = ["it", "en", ""];
+const TRAILER_TYPES = ["Trailer", "Teaser"];
+
+function pickTrailer(videos) {
+    if (!Array.isArray(videos)) return null;
+    const candidates = videos.filter((v) => v && v.site === "YouTube"
+        && typeof v.key === "string" && YOUTUBE_KEY.test(v.key)
+        && TRAILER_TYPES.includes(v.type)
+        && TRAILER_LANGS.includes(typeof v.iso_639_1 === "string" ? v.iso_639_1 : ""));
+    if (!candidates.length) return null;
+    const rank = (v) => [
+        TRAILER_LANGS.indexOf(typeof v.iso_639_1 === "string" ? v.iso_639_1 : ""),
+        TRAILER_TYPES.indexOf(v.type),
+        v.official === true ? 0 : 1,
+        -(Date.parse(v.published_at) || 0)
+    ];
+    candidates.sort((a, b) => {
+        const ra = rank(a);
+        const rb = rank(b);
+        for (let i = 0; i < ra.length; i++) if (ra[i] !== rb[i]) return ra[i] - rb[i];
+        return 0;
+    });
+    const best = candidates[0];
+    return { key: best.key, lang: best.iso_639_1 || "", name: cleanText(best.name, 120) };
 }
 
 // Generi di TMDB in italiano (id -> nome), tenuti in cache 24 ore. Se TMDB non risponde, niente generi.
