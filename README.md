@@ -32,6 +32,15 @@ statico e gira su GitHub Pages: https://fabiosposato.github.io/Cineclub-Basito/
   I film trovati si salvano sull'account (si ritrovano su ogni dispositivo) e restano finché non li togli con ✕;
   quelli già in calendario nella stanza aperta hanno l'etichetta "Già in calendario". Le ricerche nuove non
   ripropongono film già salvati.
+- **Date da confermare.** Chi fissa o sposta la data della serata la propone: risulta già "ci sono" e gli altri
+  rispondono **Ci sono / No / Forse** dalla card, dal riquadro che compare aprendo l'app o (su Android e computer)
+  dai pulsanti della notifica. La data si conferma da sola quando i "ci sono" arrivano ad almeno metà dei membri
+  (con 4 membri ne bastano 2); chi gestisce la stanza può confermarla comunque, dalla card o dal modale. Le date
+  già presenti prima di questa funzione valgono come confermate.
+- **Notifiche.** Dal profilo ognuno attiva le notifiche sui suoi dispositivi e sceglie quando riceverle: film
+  proposto o cambiato, data della serata fissata o spostata, film segnato Visto. Arrivano a tutti i membri della
+  stanza tranne chi ha fatto la modifica, e solo per modifiche vere (risalvare uguale non manda nulla). Su iPhone
+  funzionano solo con il Cineclub aggiunto alla schermata Home.
 - **Voti.** Quando il film è segnato *Visto ✓* ognuno dà il suo voto da 1 a 10 (anche mezzi punti) con un commento
   facoltativo. Il voto si può cambiare o rimuovere. Un voto per persona per film.
 - **Classifica.** Media voti per film, podio, miglior curatore (media dei film proposti) e qualche statistica
@@ -105,11 +114,23 @@ forma `#invito=STANZA.CODICE`.
   caselle vere: per gli account con un'email inventata (per esempio `@cineclub.local`) la password si reimposta da
   Firebase Console (Authentication, Users), oppure prima si cambia l'email con una vera.
 
-### Togliere un membro
-Impostazioni della stanza, ✕ accanto al nome, **Salva stanza**. La persona perde subito l'accesso a quella stanza (le altre
-restano); i suoi voti passati restano nello storico. Se ci sono inviti ancora attivi conviene revocarli, perché con un
-invito valido si può rientrare. L'account resta su Firebase: per cancellarlo del tutto, Firebase Console,
-Authentication, Users.
+### Togliere, bloccare, eliminare
+- **Togliere dalla stanza:** impostazioni della stanza, ✕ accanto al nome, **Salva stanza**. La persona perde subito
+  l'accesso a quella stanza (le altre restano); i suoi voti passati restano nello storico. Con un invito ancora valido
+  però potrebbe rientrare: per evitarlo bloccala o chiudi la stanza.
+- **Bloccare:** chi è stato tolto compare in **Usciti dalla stanza**; **⛔ Blocca** e poi **Salva stanza**. Non può
+  rientrare nemmeno con un link valido. Si sblocca dalla lista **Bloccati**.
+- **Chiudere la stanza:** casella **Stanza chiusa ai nuovi ingressi** nella sezione Inviti (vale subito). Nessuno entra
+  più, nemmeno con i link già mandati; chi è dentro resta. Togliendo la spunta i link ancora validi tornano a funzionare.
+- **Eliminare l'account (solo super admin):** pannello 🛡️, 🗑 accanto all'utente. Prima va tolto da tutte le stanze.
+  Toglie l'accesso, libera lo username e cancella i suoi consigli salvati e le impostazioni delle notifiche; voti e
+  serate passate restano come "Ex membro". Lo fa il servizio Cloudflare con l'account di servizio. Se la persona si
+  registra di nuovo con la stessa email è un account nuovo: per tenerla fuori, stanza chiusa.
+
+### Promemoria (solo super admin)
+Sulla card di una serata non ancora vista c'è **🔔 Avvisa**: rimanda la notifica con lo stato attuale (film, data,
+"Ci sei?") ai membri, secondo le scelte di ciascuno. Se la data è da confermare va solo a chi non ha ancora risposto.
+Al massimo una volta ogni 30 minuti per serata.
 
 ### Turni
 L'ordine dei membri nelle impostazioni è l'ordine di rotazione. Quando lo cambi, l'app ricalcola il turno solo delle
@@ -130,6 +151,9 @@ js/app.js             tutta la logica (accesso, stanze, username, calendario, vo
 js/tmdb.js            ricerca dei film, copertine e scheda film (parla con il servizio Cloudflare)
 js/consigliami.js     scheda Consigliami, blocco "Per te"
 js/consigli-logica.js logica pura dei consigli: titoli normalizzati, film che sbloccano, esclusioni
+js/notifiche.js       notifiche push: attivazione per dispositivo, scelte, richiesta di invio dopo un salvataggio
+js/serate.js          date da confermare: risposte sulle card, riquadro "Ci sei?", conferma di chi gestisce
+js/serate-logica.js   logica pura delle date da confermare (stato, conteggio, soglia della metà)
 js/firebase-config.js config Firebase, email del super admin, stanza originale, emulatori, WORKER_URL
 css/input.css         sorgente Tailwind (tema e componenti)
 css/app.css           CSS compilato, quello che carica la pagina (non modificarlo a mano)
@@ -144,6 +168,7 @@ worker/test/          test del servizio (node --test)
 worker/GUIDA-CLOUDFLARE.md  come pubblicare il servizio, passo per passo
 test/regole.test.mjs  test delle regole Firestore sui dati TMDB (con l'emulatore)
 test/consigli.test.mjs test della logica dei consigli (node --test)
+test/serate.test.mjs  test della logica delle date da confermare (node --test)
 ```
 
 ### Dati su Firestore
@@ -152,11 +177,15 @@ users/{uid}                           username (name) e username minuscolo (name
 usernames/{username minuscolo}        uid del proprietario: garantisce che ogni username sia unico
 users/{uid}/savedSuggestions/{tmdbId} consigli con descrizione salvati (titolo, anno, copertina, generi,
                                       motivo, descrizione d'origine): li vede e li toglie solo il proprietario
+users/{uid}/notifications/settings    notifiche: film, date, seen (scelte) e tokens (dispositivi, massimo 10);
+                                      solo il proprietario
 rooms/{stanza}                        clubName, members [ordine dei turni], admins [subadmin]
 rooms/{stanza}/profiles/{uid}         prova d'ingresso con l'invito (nei profili vecchi anche il nome di allora)
 rooms/{stanza}/invites/{codice}       inviti (scadenza, revocato, nome della stanza)
 rooms/{stanza}/weeks/{id}             settimane: data di inizio, turno, film, giorno e ora, note, stato
-                                      e, se il film è scelto da TMDB, tmdbId, posterPath, releaseYear, genres
+                                      e, se il film è scelto da TMDB, tmdbId, posterPath, releaseYear, genres;
+                                      dateStatus ('proposta' | 'confermata') e confirmedBy (uid, o 'auto')
+rooms/{stanza}/weeks/{id}/rsvp/{uid}  risposta "Ci sei?": answer (si | no | forse), date e time a cui si riferisce
 rooms/{stanza}/ratings/{week_uid}     un voto per persona per settimana
 ```
 
@@ -216,12 +245,15 @@ Configurazione del Worker (nomi esatti, pannello Cloudflare):
 | Text | `AI_MODEL` | modello Workers AI scelto con [`worker/prove-ia.md`](worker/prove-ia.md) |
 | Text | `DAILY_AI_LIMIT` | `3` |
 | Binding Workers AI | `AI` | |
-| Binding KV | `QUOTA` | namespace `cineclub-quota` (contatori giornalieri) |
+| Binding KV | `QUOTA` | namespace `cineclub-quota` (contatori giornalieri, ultime notifiche) |
+| Secret | `FIREBASE_SERVICE_ACCOUNT` | JSON dell'account di servizio Firebase (solo per le notifiche) |
 
 Endpoint: `GET /` (prova, senza accesso), `GET /search?q=` (massimo 8 film), `GET /movie/:id` (dettagli),
 `GET /recommendations?ids=1,2,3` (massimo 5 id: i consigliati di TMDB per quei film; prima quelli consigliati
 da più film, poi a turno da ciascun film, senza guardare i voti; massimo 20), `POST /suggest` (descrizione in
-testo → IA → TMDB → 3 film; conta nel limite di 3 al giorno). Gli errori sono JSON `{ "error": codice }`. La guida passo per passo è in
+testo → IA → TMDB → 3 film; conta nel limite di 3 al giorno), `POST /notify` (dopo un salvataggio: avvisa gli
+altri membri), `POST /rsvp` (dopo una risposta "Ci sei?": conferma la data quando i sì arrivano ad almeno metà dei
+membri). Gli errori sono JSON `{ "error": codice }`. La guida passo per passo è in
 [`worker/GUIDA-CLOUDFLARE.md`](worker/GUIDA-CLOUDFLARE.md). Quando `worker/index.js` cambia, va incollato di nuovo
 nell'editor di Cloudflare.
 
@@ -237,6 +269,22 @@ motivo di ogni consiglio ("Thriller, parola chiave noir, voto 7,4") si costruisc
 sull'account in `users/{uid}/savedSuggestions` (unica eccezione al "niente risposte di TMDB su Firestore": pochi
 campi, scelti dall'utente). Il limite giornaliero
 si conta in KV con la chiave `ai:<uid>:<giorno UTC>`; se l'IA o TMDB falliscono, il consiglio viene restituito.
+
+Notifiche: dopo un salvataggio il sito chiama `POST /notify` con stanza, settimana e cosa pensa sia cambiato. Il
+Worker non si fida: con l'account di servizio legge stanza e settimana da Firestore, controlla che chi chiama sia
+membro, confronta con l'ultima versione notificata (KV `notify-week:<stanza>:<settimana>`) e manda solo i
+cambiamenti veri, con Firebase Cloud Messaging, a chi li ha scelti. Una correzione entro 10 minuti dall'ultima
+notifica che ha suonato sostituisce quella notifica senza suonare (stesso `tag`, `silent`). I token scaduti si tolgono da soli. Al massimo
+40 salvataggi con notifica al giorno per utente. Il testo della notifica si costruisce dai dati di Firestore,
+mai da quello che manda il sito. La chiave pubblica per le notifiche è `VAPID_KEY` in `js/firebase-config.js`.
+
+Date da confermare: una data proposta manda "📅 Marco propone giovedì 17 dicembre alle 21:00 · Ci sei?" con i
+pulsanti **Ci sono** / **No** (Android e computer). I pulsanti rispondono senza aprire l'app: portano una chiave
+firmata dal Worker (HMAC di persona, stanza, settimana, data e ora) che vale solo per quella proposta; se nel
+frattempo la data cambia, la risposta viene rifiutata e la notifica dice di aprire l'app. Su iPhone il tocco apre
+l'app con il riquadro "Ci sei?". Dopo ogni "sì" il Worker conta le risposte alla data attuale dei membri e, a metà
+raggiunta, segna la settimana `confermata` (`confirmedBy: 'auto'`) e manda a tutti "✅ Serata confermata". Le
+regole non lasciano confermare a un membro: solo chi gestisce la stanza e il Worker.
 
 ---
 
@@ -281,7 +329,7 @@ tailwindcss -i css/input.css -o css/app.css --minify
 
 ### Pubblicare una nuova versione
 1. Se hai cambiato classi, rigenera `css/app.css`.
-2. In `sw.js` aumenta `VERSION` (per esempio da `cineclub-v8` a `cineclub-v9`): così telefoni e browser scaricano i
+2. In `sw.js` aumenta `VERSION` (per esempio da `cineclub-v10` a `cineclub-v11`): così telefoni e browser scaricano i
    file nuovi invece di tenere quelli in cache.
 3. Se hai cambiato `firestore.rules`, ripubblicale (vedi sopra). Se app e regole cambiano insieme, pubblica le regole
    nello stesso momento in cui pubblichi l'app.

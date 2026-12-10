@@ -18,6 +18,7 @@ const TS = { __timestamp: true };   // segnaposto per un timestamp
 
 function toValue(v) {
     if (v === TS) return { timestampValue: new Date().toISOString() };
+    if (v && v.__future) return { timestampValue: new Date(Date.now() + 7 * 86400000).toISOString() };
     if (v === null) return { nullValue: null };
     if (Array.isArray(v)) return { arrayValue: { values: v.map(toValue) } };
     if (typeof v === "string") return { stringValue: v };
@@ -231,4 +232,128 @@ test("consigli salvati: dati non validi negati", { skip }, async () => {
     assert.equal(await write(MEMBER, SP, { ...SAVED, year: 1700 }), DENIED);
     assert.equal(await write(MEMBER, SP, { ...SAVED, savedAt: "ieri" }), DENIED);
     assert.equal(await write(MEMBER, SP, { ...SAVED, year: null, posterPath: "" }), OK, "anno e copertina possono mancare");
+});
+
+// --- Notifiche: users/{uid}/notifications/settings ------------------------------------
+
+const NP = `users/${MEMBER}/notifications/settings`;
+const NOTIFY_OK = { film: true, date: true, seen: false, tokens: ["t".repeat(150)], updatedAt: TS };
+
+test("notifiche: il proprietario salva e legge le sue scelte", { skip }, async () => {
+    assert.equal(await write(MEMBER, NP, NOTIFY_OK), OK);
+    assert.equal(await readDoc(MEMBER, NP), OK);
+    assert.equal(await write(MEMBER, NP, { ...NOTIFY_OK, tokens: [] }), OK);
+});
+
+test("notifiche: nessun altro le legge o le scrive", { skip }, async () => {
+    assert.equal(await write(MEMBER, NP, NOTIFY_OK), OK);
+    assert.equal(await readDoc(ADMIN, NP), DENIED);
+    assert.equal(await write(ADMIN, NP, NOTIFY_OK), DENIED);
+});
+
+test("notifiche: dati non validi negati", { skip }, async () => {
+    assert.equal(await write(MEMBER, `users/${MEMBER}/notifications/altro`, NOTIFY_OK), DENIED, "solo il documento settings");
+    assert.equal(await write(MEMBER, NP, { ...NOTIFY_OK, film: "sì" }), DENIED);
+    assert.equal(await write(MEMBER, NP, { ...NOTIFY_OK, tokens: Array.from({ length: 11 }, (_, i) => `token-numero-${i}-abcdefghij`) }), DENIED);
+    assert.equal(await write(MEMBER, NP, { ...NOTIFY_OK, tokens: ["corto"] }), DENIED);
+    assert.equal(await write(MEMBER, NP, { ...NOTIFY_OK, extra: true }), DENIED);
+});
+
+// --- Date da confermare e risposte -----------------------------------------------------
+
+test("date: un membro propone, non conferma", { skip }, async () => {
+    assert.equal(await update(MEMBER, W, { eventDate: "2026-12-17", eventTime: "21:00", dateStatus: "proposta", confirmedBy: "" }), OK);
+    assert.equal(await update(MEMBER, W, { dateStatus: "confermata" }), DENIED);
+    assert.equal(await update(MEMBER, W, { eventDate: "2026-12-18", dateStatus: "confermata" }), DENIED);
+    assert.equal(await update(MEMBER, W, { confirmedBy: MEMBER }), DENIED);
+    assert.equal(await update(MEMBER, W, { dateStatus: "chissà" }), DENIED);
+});
+
+test("date: chi gestisce conferma", { skip }, async () => {
+    assert.equal(await update(ADMIN, W, { eventDate: "2026-12-17", dateStatus: "confermata", confirmedBy: ADMIN }), OK);
+});
+
+test("date: un membro sposta una data confermata e torna proposta", { skip }, async () => {
+    assert.equal(await update(ADMIN, W, { eventDate: "2026-12-17", dateStatus: "confermata", confirmedBy: ADMIN }), OK);
+    assert.equal(await update(MEMBER, W, { eventDate: "2026-12-18" }), DENIED, "non può tenerla confermata");
+    assert.equal(await update(MEMBER, W, { eventDate: "2026-12-18", dateStatus: "proposta", confirmedBy: "" }), OK);
+    assert.equal(await update(MEMBER, W, { notes: "porto io la pizza" }), OK, "le note si cambiano senza toccare la data");
+});
+
+const R = `${W}/rsvp/${MEMBER}`;
+const RSVP_OK = { answer: "si", date: "2026-12-17", time: "21:00", updatedAt: TS };
+
+test("risposte: ognuno risponde per sé, i membri le leggono", { skip }, async () => {
+    assert.equal(await write(MEMBER, R, RSVP_OK), OK);
+    assert.equal(await readDoc(ADMIN, R), OK);
+    assert.equal(await write(ADMIN, R, RSVP_OK), DENIED, "nemmeno chi gestisce risponde per un altro");
+    assert.equal(await write(OUTSIDER, `${W}/rsvp/${OUTSIDER}`, RSVP_OK), DENIED);
+    assert.equal(await readDoc(OUTSIDER, R), DENIED);
+});
+
+test("risposte: dati non validi negati", { skip }, async () => {
+    assert.equal(await write(MEMBER, R, { ...RSVP_OK, answer: "boh" }), DENIED);
+    assert.equal(await write(MEMBER, R, { ...RSVP_OK, date: "domani" }), DENIED);
+    assert.equal(await write(MEMBER, R, { ...RSVP_OK, time: "9" }), DENIED);
+    assert.equal(await write(MEMBER, R, { ...RSVP_OK, extra: 1 }), DENIED);
+    assert.equal(await write(MEMBER, R, { ...RSVP_OK, time: "" }), OK, "ora facoltativa");
+});
+
+// --- Stanza chiusa e utenti bloccati -----------------------------------------------
+
+const FUTURE = { __future: true };
+const NEWCOMER = "nuovo1";
+
+// Ingresso con invito come fa l'app: profilo con il codice e se stessi in fondo ai membri, insieme.
+async function joinRoom(uid, code = "invito1") {
+    const res = await fetch(`${BASE}:commit`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${tokenFor(uid)}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+            writes: [
+                { update: { name: `${BASE.split("/v1/")[1]}/rooms/r1/profiles/${uid}`, fields: toFields({ inviteCode: code, joinedAt: TS }) } },
+                {
+                    transform: {
+                        document: `${BASE.split("/v1/")[1]}/rooms/r1`,
+                        fieldTransforms: [{ fieldPath: "members", appendMissingElements: { values: [toValue(uid)] } }]
+                    }
+                }
+            ]
+        })
+    });
+    await res.text();
+    return res.status;
+}
+
+async function seedInvite() {
+    await seed("rooms/r1/invites/invito1", { createdBy: ADMIN, createdAt: TS, expiresAt: FUTURE, revoked: false, roomName: "Amici" });
+}
+
+test("ingresso: con un invito valido si entra (come prima)", { skip }, async () => {
+    await seedInvite();
+    assert.equal(await joinRoom(NEWCOMER), OK);
+});
+
+test("ingresso: stanza chiusa -> negato anche con un invito valido", { skip }, async () => {
+    await seedInvite();
+    await seed("rooms/r1", { clubName: "Amici", members: [MEMBER, ADMIN], admins: [ADMIN], joinsClosed: true });
+    assert.equal(await joinRoom(NEWCOMER), DENIED);
+});
+
+test("ingresso: utente bloccato -> negato, gli altri entrano", { skip }, async () => {
+    await seedInvite();
+    await seed("rooms/r1", { clubName: "Amici", members: [MEMBER, ADMIN], admins: [ADMIN], blocked: [NEWCOMER] });
+    assert.equal(await joinRoom(NEWCOMER), DENIED);
+    assert.equal(await joinRoom("altro1"), OK);
+});
+
+test("chiusura e blocchi: il subadmin sì, il membro no", { skip }, async () => {
+    assert.equal(await update(ADMIN, "rooms/r1", { joinsClosed: true, blocked: [NEWCOMER] }), OK);
+    assert.equal(await update(MEMBER, "rooms/r1", { joinsClosed: false }), DENIED);
+    assert.equal(await update(ADMIN, "rooms/r1", { joinsClosed: "si" }), DENIED);
+});
+
+test("stanza chiusa: niente nuovi inviti", { skip }, async () => {
+    await seed("rooms/r1", { clubName: "Amici", members: [MEMBER, ADMIN], admins: [ADMIN], joinsClosed: true });
+    assert.equal(await create(ADMIN, "rooms/r1/invites", "nuovo", { createdBy: ADMIN, createdAt: TS, expiresAt: FUTURE, revoked: false, roomName: "Amici" }), DENIED);
 });

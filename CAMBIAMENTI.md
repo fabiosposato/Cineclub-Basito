@@ -1,7 +1,110 @@
 # Cineclub: cosa è cambiato
 
 Ciao Fabio! Qui trovi cosa abbiamo aggiunto nell'app, perché, e cosa devi fare tu.
-L'ultimo giro di lavoro è sul branch `consigliami-ia`; più sotto ci sono i giri precedenti.
+L'ultimo giro di lavoro è sul branch `notifiche`; più sotto ci sono i giri precedenti.
+
+---
+
+## Stanza chiusa, utenti bloccati, account eliminati, promemoria
+
+### Cosa c'è di nuovo
+- **Stanza chiusa ai nuovi ingressi** (impostazioni della stanza, sezione Inviti): nessuno entra più, nemmeno con un
+  link già mandato. Chi è dentro resta. Si riapre togliendo la spunta.
+- **Blocco:** chi è uscito o è stato tolto compare in "Usciti dalla stanza" con **⛔ Blocca**; un bloccato non rientra
+  nemmeno con un link valido. Lo possono fare super admin e subadmin.
+- **Eliminare un account** (solo super admin, pannello 🛡️ → 🗑): toglie l'accesso, libera lo username, cancella
+  consigli salvati e impostazioni delle notifiche. Voti e serate passate restano come "Ex membro". Funziona solo per
+  chi non è più in nessuna stanza (prima va tolto, così i turni si ricalcolano).
+- **🔔 Avvisa** (solo super admin, sulla card): rimanda la notifica della serata, per sollecitare o per le serate
+  proposte prima che esistessero le notifiche. Con la data da confermare va solo a chi non ha risposto. Una volta ogni
+  30 minuti per serata.
+- Sulla card della data da confermare ora si vede anche **chi non ha ancora risposto**.
+
+### Cosa devi fare tu
+Niente in più: stesse regole da pubblicare e stesso Worker da aggiornare delle notifiche (serve l'account di
+servizio anche qui).
+
+### Come l'abbiamo provata
+- **Servizio:** 8 test nuovi (solo il super admin con email verificata, non se stesso, accesso tolto e dati puliti,
+  account già eliminato, errore di Google senza toccare i dati, username passato a un altro non liberato; promemoria
+  con titolo "🔔 Promemoria", doppio tocco fermato, solo a chi non ha risposto, niente per serate viste).
+- **App nel browser:** card con chi non ha risposto, tasto 🔔, usciti/bloccati/sblocca, salvataggio, chiusura e
+  riapertura con "Crea invito" spento, eliminazione con conferma e rifiuto per chi è ancora in una stanza.
+- **Regole:** 5 test nuovi in `test/regole.test.mjs` (ingresso normale, stanza chiusa, bloccato, chi può chiudere,
+  niente inviti a stanza chiusa). Le stanze di oggi, senza i campi nuovi, si comportano come prima.
+
+---
+
+## Date da confermare ("Ci sei?")
+
+### Cosa c'è di nuovo
+- Chi fissa o sposta la data della serata la **propone**: sulla card compare "Da confermare · 1/2 sì" e lui
+  risulta già "Ci sono".
+- Gli altri rispondono **✅ Ci sono / ❌ No / 🤔 Forse**:
+  - dalla **card** della settimana, dove si vede anche chi ha risposto cosa;
+  - dal **riquadro "Ci sei?"** che compare aprendo l'app, se c'è una data che aspetta la tua risposta ("Rispondo più
+    tardi" lo chiude fino alla prossima apertura);
+  - dalla **notifica**: su Android e computer con i pulsanti Ci sono / No, senza aprire l'app; su iPhone il tocco
+    apre l'app direttamente sul riquadro.
+- La data si **conferma da sola** quando i "Ci sono" arrivano ad **almeno metà dei membri** (con 4 membri ne
+  bastano 2) e arriva a tutti "✅ Serata confermata".
+- **Chi gestisce la stanza** può confermarla comunque, con **Conferma data** sulla card o con la casella "Data già
+  confermata" nel modale (per esempio quando su WhatsApp avete deciso di farla lo stesso).
+- Se la data viene spostata, torna da confermare e si risponde di nuovo.
+- Le date già in calendario prima di oggi valgono come confermate.
+
+### Cosa devi fare tu
+Niente in più rispetto alle notifiche: stesse regole da pubblicare, stesso Worker da aggiornare.
+
+### Come l'abbiamo provata
+- **Servizio:** 5 test nuovi (proposta con "Ci sei?" e chiave per persona, risposta dai pulsanti con conferma a
+  metà raggiunta e notifica a tutti, sotto la metà niente, chiave di un altro rifiutata, data cambiata rifiutata,
+  risposte vecchie e di non membri ignorate, conferma dell'admin).
+- **Logica:** 4 test (stato, conteggio e soglia, proposte in attesa, stato dopo il salvataggio).
+- **App nel browser:** riquadro all'apertura, risposta, card con conteggio e nomi, cambio risposta, proposta di un
+  membro senza riquadro per sé, conferma dell'admin dalla card e dal modale, apertura dal tocco sulla notifica.
+- **Service worker:** pulsanti nella notifica, risposta inviata con la chiave, apertura sul riquadro.
+- **Regole:** test pronti in `test/regole.test.mjs`.
+
+---
+
+## Notifiche sul telefono
+
+### Cosa c'è di nuovo
+- Nel **profilo** c'è il riquadro **🔔 Notifiche**: **Attiva su questo dispositivo** e tre scelte, che valgono per
+  tutti i tuoi dispositivi:
+  - qualcuno propone o cambia il film (attiva di base);
+  - viene fissata o spostata la data della serata (attiva di base);
+  - un film è segnato Visto, per andare a votare (spenta di base).
+- Esempi: «🎬 Fabio propone «Dune»: giovedì 17 dicembre alle 21:00 · Amici», «📅 Serata di Marco: venerdì 18
+  dicembre alle 21:30». Un tocco apre il Cineclub.
+- Arrivano a tutti i membri della stanza **tranne chi ha fatto la modifica**, e solo per **modifiche vere**: chi
+  risalva cambiando solo le note non manda nulla.
+- **Correzioni veloci senza raffiche:** la notifica parte subito; se la stessa settimana cambia di nuovo entro 10
+  minuti, la notifica già arrivata si aggiorna **senza suonare**. Dopo 10 minuti una nuova modifica suona di nuovo.
+- **iPhone:** le notifiche funzionano solo se il Cineclub è aggiunto alla schermata Home e aperto da lì. Il
+  profilo lo spiega a chi è nel browser.
+
+### Cosa devi fare tu
+Guida, punto 3c:
+1. Firebase: genera la **chiave per le notifiche web** (VAPID) e mandamela, oppure scrivila in `VAPID_KEY`.
+2. Firebase: genera la **chiave privata dell'account di servizio** e incollala su Cloudflare come segreto
+   `FIREBASE_SERVICE_ACCOUNT`. Poi cancella il file scaricato.
+3. Aggiorna il Worker incollando il nuovo `worker/index.js`.
+4. **Pubblica le nuove regole Firestore.**
+5. Unisci la PR; poi ognuno attiva le notifiche dal profilo.
+
+### Come l'abbiamo provata
+- **Servizio:** 59 test automatici, 9 nuovi per `/notify`: chi riceve cosa secondo le scelte, mai chi salva,
+  correzioni entro 10 minuti silenziose,
+  niente doppioni, il sito non può inventare cambiamenti, solo membri, token scaduti tolti, limite giornaliero,
+  firma dell'account di servizio verificata.
+- **App nel browser** (Firebase e servizio simulati): attivazione e disattivazione, scelte salvate, richiesta
+  di notifica dopo film e data, niente richiesta se cambiano solo le note, Visto.
+- **Service worker:** mostra la notifica e la apre.
+- **Regole:** test pronti in `test/regole.test.mjs`.
+- **Non provato:** Firebase Cloud Messaging vero e la consegna sui telefoni (Android e iPhone): va provato
+  dopo la configurazione.
 
 ---
 

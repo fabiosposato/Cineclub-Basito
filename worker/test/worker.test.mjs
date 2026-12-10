@@ -704,3 +704,418 @@ test("/suggest: senza binding AI o QUOTA -> upstream, senza contare", async () =
     const res = await post("/suggest", { text: TEXT }, { token: await signToken(), e: { ...env } });
     assert.equal(res.status, 502);
 });
+
+// --- POST /notify -----------------------------------------------------------------
+
+const saKeys = await crypto.subtle.generateKey(
+    { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" }, true, ["sign", "verify"]
+);
+const saPem = `-----BEGIN PRIVATE KEY-----\n${Buffer.from(await crypto.subtle.exportKey("pkcs8", saKeys.privateKey)).toString("base64").match(/.{1,64}/g).join("\n")}\n-----END PRIVATE KEY-----\n`;
+const SERVICE_ACCOUNT = JSON.stringify({ type: "service_account", client_email: "notifiche@cineclub-basito.iam.gserviceaccount.com", private_key: saPem });
+
+const FS = `projects/${PROJECT}/databases/(default)/documents`;
+const fsStr = (v) => ({ stringValue: v });
+function fsDoc(path, fields) {
+    const enc = (v) => (Array.isArray(v) ? { arrayValue: { values: v.map(enc) } } : typeof v === "boolean" ? { booleanValue: v } : fsStr(v));
+    return { found: { name: `${FS}/${path}`, fields: Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, enc(v)])) } };
+}
+
+let fsData;
+let pushes;
+let removed;
+let oauthCalls;
+let patches;
+function setupNotify() {
+    pushes = []; removed = []; oauthCalls = 0; patches = [];
+    fsData = {
+        "rooms/r1": { clubName: "Amici", members: ["utente-123", "marco", "giulia", "luca"] },
+        "rooms/r1/weeks/w1": { startDate: "2026-12-14", proposerUid: "utente-123", movieTitle: "Dune", eventDate: "2026-12-17", eventTime: "21:00", status: "in_programma" },
+        "users/utente-123": { name: "Fabio" },
+        "users/marco/notifications/settings": { film: true, date: true, seen: false, tokens: ["tok-marco-1", "tok-marco-2"] },
+        "users/giulia/notifications/settings": { film: false, date: true, seen: true, tokens: ["tok-giulia"] }
+        // luca: nessuna impostazione, nessun token
+    };
+}
+
+const realFetch = globalThis.fetch;
+globalThis.fetch = async (input, init = {}) => {
+    const url = typeof input === "string" ? input : input.url;
+    if (url === "https://oauth2.googleapis.com/token") {
+        oauthCalls++;
+        const form = new URLSearchParams(init.body);
+        const [h, p, sig] = form.get("assertion").split(".");
+        const ok = await crypto.subtle.verify("RSASSA-PKCS1-v1_5", saKeys.publicKey, Buffer.from(sig, "base64url"), enc.encode(`${h}.${p}`));
+        if (!ok) return jsonResponse({ error: "invalid_grant" }, 400);
+        const claims2 = JSON.parse(Buffer.from(p, "base64url"));
+        assert.match(claims2.scope, /datastore/);
+        assert.match(claims2.scope, /firebase\.messaging/);
+        return jsonResponse({ access_token: "google-access", expires_in: 3600 });
+    }
+    if (url.endsWith(":batchGet")) {
+        assert.equal(init.headers.Authorization, "Bearer google-access");
+        const { documents } = JSON.parse(init.body);
+        return jsonResponse(documents.map((name) => {
+            const path = name.slice(FS.length + 1);
+            return fsData[path] ? fsDoc(path, fsData[path]) : { missing: name };
+        }));
+    }
+    if (url.includes("/rsvp?pageSize")) {
+        const prefix = url.slice(url.indexOf("/documents/") + 11, url.indexOf("?")) + "/";
+        const documents = Object.keys(fsData).filter((k) => k.startsWith(prefix)).map((k) => fsDoc(k, fsData[k]).found);
+        return jsonResponse({ documents });
+    }
+    if (init.method === "PATCH" && url.startsWith("https://firestore.googleapis.com/")) {
+        const path = decodeURIComponent(url.slice(url.indexOf("/documents/") + 11).split("?")[0]);
+        const fields = JSON.parse(init.body).fields;
+        const plain = Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, v.stringValue ?? v.timestampValue]));
+        patches.push({ path, fields: plain, mask: new URL(url).searchParams.getAll("updateMask.fieldPaths") });
+        fsData[path] = { ...(fsData[path] || {}), ...plain };
+        return jsonResponse({});
+    }
+    if (url.endsWith(":commit")) {
+        removed.push(JSON.parse(init.body).writes[0].transform);
+        return jsonResponse({});
+    }
+    if (url.startsWith("https://fcm.googleapis.com/")) {
+        const msg = JSON.parse(init.body).message;
+        pushes.push(msg);
+        if (msg.token === "tok-marco-2") return jsonResponse({ error: { status: "NOT_FOUND", message: "Requested entity was not found." } }, 404);
+        return jsonResponse({ name: "projects/x/messages/1" });
+    }
+    return realFetch(input, init);
+};
+
+function notifyEnv(extra = {}) {
+    return { ...env, QUOTA: makeKv(), FIREBASE_SERVICE_ACCOUNT: SERVICE_ACCOUNT, ...extra };
+}
+
+test("/notify: film e data nuovi -> notifica a chi li vuole, mai a chi ha salvato", async () => {
+    setupNotify();
+    const e = notifyEnv();
+    const res = await post("/notify", { roomId: "r1", weekId: "w1", kinds: ["film", "date"] }, { token: await signToken(), e });
+    assert.equal(res.status, 200);
+    const byToken = Object.fromEntries(pushes.map((m) => [m.token, m.webpush.data]));
+    assert.deepEqual(Object.keys(byToken).sort(), ["tok-giulia", "tok-marco-1", "tok-marco-2"]);
+    assert.equal(byToken["tok-marco-1"].title, "🎬 Fabio propone «Dune»");
+    assert.equal(byToken["tok-marco-1"].body, "giovedì 17 dicembre alle 21:00 · Amici");
+    assert.equal(byToken["tok-giulia"].title, "📅 Serata di Fabio: giovedì 17 dicembre alle 21:00", "Giulia non vuole i film, solo le date");
+    assert.equal(byToken["tok-giulia"].tag, "week-w1");
+    assert.equal(res.body.sent, 2, "il token scaduto non conta");
+    assert.equal(removed.length, 1, "token scaduto tolto");
+    assert.match(removed[0].document, /users\/marco\/notifications\/settings$/);
+    assert.deepEqual(removed[0].fieldTransforms[0].removeAllFromArray.values, [{ stringValue: "tok-marco-2" }]);
+});
+
+test("/notify: risalvare senza cambiare nulla non manda niente; cambiare l'ora sì", async () => {
+    setupNotify();
+    const e = notifyEnv();
+    const token = await signToken();
+    await post("/notify", { roomId: "r1", weekId: "w1", kinds: ["film", "date"] }, { token, e });
+    pushes = [];
+    const again = await post("/notify", { roomId: "r1", weekId: "w1", kinds: ["film", "date"] }, { token, e });
+    assert.equal(again.body.sent, 0);
+    assert.equal(pushes.length, 0);
+    fsData["rooms/r1/weeks/w1"].eventTime = "21:30";
+    await post("/notify", { roomId: "r1", weekId: "w1", kinds: ["film", "date"] }, { token, e });
+    assert.ok(pushes.length > 0);
+    assert.ok(pushes.every((m) => m.webpush.data.title.startsWith("📅")), "solo la data è cambiata");
+    assert.equal(oauthCalls, 1, "token Google riusato");
+});
+
+test("/notify: il sito non può inventare cambiamenti (film vuoto, non visto)", async () => {
+    setupNotify();
+    fsData["rooms/r1/weeks/w1"] = { ...fsData["rooms/r1/weeks/w1"], movieTitle: "", eventDate: "" };
+    const res = await post("/notify", { roomId: "r1", weekId: "w1", kinds: ["film", "date", "seen"] }, { token: await signToken(), e: notifyEnv() });
+    assert.equal(res.body.sent, 0);
+    assert.equal(pushes.length, 0);
+});
+
+test("/notify: visto -> solo a chi vuole quella notifica", async () => {
+    setupNotify();
+    fsData["rooms/r1/weeks/w1"].status = "visto";
+    const res = await post("/notify", { roomId: "r1", weekId: "w1", kinds: ["seen"] }, { token: await signToken(), e: notifyEnv() });
+    assert.deepEqual(pushes.map((m) => m.token), ["tok-giulia"]);
+    assert.equal(pushes[0].webpush.data.title, "⭐ «Dune» segnato come visto");
+    assert.equal(res.body.sent, 1);
+});
+
+test("/notify: chi non è membro della stanza riceve 403 e non parte niente", async () => {
+    setupNotify();
+    const res = await post("/notify", { roomId: "r1", weekId: "w1", kinds: ["film"] }, { token: await signToken(claims({ sub: "estraneo" })), e: notifyEnv() });
+    assert.equal(res.status, 403);
+    assert.equal(pushes.length, 0);
+});
+
+test("/notify: stanza o settimana inesistenti 404; input non valido 400; senza token 401", async () => {
+    setupNotify();
+    const token = await signToken();
+    const e = notifyEnv();
+    assert.equal((await post("/notify", { roomId: "r9", weekId: "w1", kinds: ["film"] }, { token, e })).status, 404);
+    for (const b of [{ roomId: "r1/../x", weekId: "w1", kinds: ["film"] }, { roomId: "r1", weekId: "w1", kinds: [] },
+        { roomId: "r1", weekId: "w1", kinds: ["voti"] }, { roomId: "r1", weekId: "", kinds: ["film"] }, []]) {
+        assert.equal((await post("/notify", b, { token, e })).status, 400, JSON.stringify(b));
+    }
+    assert.equal((await post("/notify", { roomId: "r1", weekId: "w1", kinds: ["film"] }, { e })).status, 401);
+});
+
+test("/notify: massimo 40 al giorno per utente, poi 429", async () => {
+    setupNotify();
+    const e = notifyEnv();
+    e.QUOTA.store.set(`notify-count:utente-123:${new Date().toISOString().slice(0, 10)}`, "40");
+    const res = await post("/notify", { roomId: "r1", weekId: "w1", kinds: ["film"] }, { token: await signToken(), e });
+    assert.equal(res.status, 429);
+    assert.equal(pushes.length, 0);
+});
+
+test("/notify: senza account di servizio -> upstream", async () => {
+    setupNotify();
+    const res = await post("/notify", { roomId: "r1", weekId: "w1", kinds: ["film"] }, { token: await signToken(), e: { ...env, QUOTA: makeKv() } });
+    assert.equal(res.status, 502);
+});
+
+test("/notify: correzione entro 10 minuti -> stessa notifica, in silenzio; dopo 10 minuti suona di nuovo", async () => {
+    setupNotify();
+    const e = notifyEnv();
+    const token = await signToken();
+    await post("/notify", { roomId: "r1", weekId: "w1", kinds: ["film", "date"] }, { token, e });
+    assert.ok(pushes.every((m) => m.webpush.data.silent === "0"), "la prima suona");
+    const firstLoud = JSON.parse(e.QUOTA.store.get("notify-week:r1:w1")).loudAt;
+
+    pushes = [];
+    fsData["rooms/r1/weeks/w1"].eventTime = "21:30";
+    await post("/notify", { roomId: "r1", weekId: "w1", kinds: ["date"] }, { token, e });
+    assert.ok(pushes.length > 0 && pushes.every((m) => m.webpush.data.silent === "1" && m.webpush.data.tag === "week-w1"), "la correzione è silenziosa");
+    assert.equal(JSON.parse(e.QUOTA.store.get("notify-week:r1:w1")).loudAt, firstLoud, "la finestra non si allunga");
+
+    // Undici minuti dopo l'ultima che ha suonato
+    const snap = JSON.parse(e.QUOTA.store.get("notify-week:r1:w1"));
+    e.QUOTA.store.set("notify-week:r1:w1", JSON.stringify({ ...snap, loudAt: Date.now() - 11 * 60 * 1000 }));
+    pushes = [];
+    fsData["rooms/r1/weeks/w1"].eventDate = "2026-12-18";
+    await post("/notify", { roomId: "r1", weekId: "w1", kinds: ["date"] }, { token, e });
+    assert.ok(pushes.length > 0 && pushes.every((m) => m.webpush.data.silent === "0"), "dopo 10 minuti suona");
+});
+
+// --- Date proposte e risposte ---------------------------------------------------------
+
+function proposeWeek() {
+    fsData["rooms/r1/weeks/w1"] = { ...fsData["rooms/r1/weeks/w1"], dateStatus: "proposta" };
+    fsData["rooms/r1/weeks/w1/rsvp/utente-123"] = { answer: "si", date: "2026-12-17", time: "21:00" };
+}
+
+test("/notify: data proposta -> 'Ci sei?' con chiave firmata solo per chi vuole le date", async () => {
+    setupNotify();
+    proposeWeek();
+    await post("/notify", { roomId: "r1", weekId: "w1", kinds: ["date"] }, { token: await signToken(), e: notifyEnv() });
+    const giulia = pushes.find((m) => m.token === "tok-giulia").webpush.data;
+    assert.equal(giulia.title, "📅 Fabio propone giovedì 17 dicembre alle 21:00");
+    assert.equal(giulia.body, "Ci sei? · «Dune» · Amici");
+    assert.equal(giulia.rsvp, "1");
+    assert.equal(giulia.uid, "giulia");
+    assert.equal(giulia.date, "2026-12-17");
+    assert.ok(giulia.key.length > 20);
+    const marco = pushes.find((m) => m.token === "tok-marco-1").webpush.data;
+    assert.notEqual(marco.key, giulia.key, "una chiave per persona");
+});
+
+test("/rsvp dalla notifica: chiave valida registra la risposta; con 2 sì su 4 la data si conferma e lo sanno tutti", async () => {
+    setupNotify();
+    proposeWeek();
+    const e = notifyEnv();
+    await post("/notify", { roomId: "r1", weekId: "w1", kinds: ["date"] }, { token: await signToken(), e });
+    const d = pushes.find((m) => m.token === "tok-giulia").webpush.data;
+    pushes = [];
+    const res = await post("/rsvp", { roomId: "r1", weekId: "w1", uid: d.uid, date: d.date, time: d.time, answer: "si", key: d.key }, { e });
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.body, { ok: true, confirmed: true, yes: 2, needed: 2 });
+    assert.equal(fsData["rooms/r1/weeks/w1/rsvp/giulia"].answer, "si");
+    const weekPatch = patches.find((p) => p.path === "rooms/r1/weeks/w1");
+    assert.deepEqual(weekPatch.mask.sort(), ["confirmedBy", "dateStatus", "updatedAt"]);
+    assert.equal(fsData["rooms/r1/weeks/w1"].dateStatus, "confermata");
+    const tokens = pushes.map((m) => m.token).sort();
+    assert.deepEqual(tokens, ["tok-giulia", "tok-marco-1", "tok-marco-2"], "conferma a tutti, anche a chi ha risposto");
+    assert.equal(pushes[0].webpush.data.title, "✅ Serata confermata: giovedì 17 dicembre alle 21:00");
+    assert.equal(pushes[0].webpush.data.silent, "0", "la conferma suona sempre");
+});
+
+test("/rsvp: sotto la metà non conferma; chiave sbagliata 401; data cambiata 409", async () => {
+    setupNotify();
+    proposeWeek();
+    delete fsData["rooms/r1/weeks/w1/rsvp/utente-123"];
+    const e = notifyEnv();
+    await post("/notify", { roomId: "r1", weekId: "w1", kinds: ["date"] }, { token: await signToken(), e });
+    const d = pushes.find((m) => m.token === "tok-giulia").webpush.data;
+    pushes = [];
+    const one = await post("/rsvp", { roomId: "r1", weekId: "w1", uid: d.uid, date: d.date, time: d.time, answer: "si", key: d.key }, { e });
+    assert.deepEqual(one.body, { ok: true, confirmed: false, yes: 1, needed: 2 });
+    assert.equal(pushes.length, 0);
+
+    const forged = await post("/rsvp", { roomId: "r1", weekId: "w1", uid: "marco", date: d.date, time: d.time, answer: "si", key: d.key }, { e });
+    assert.equal(forged.status, 401, "la chiave di Giulia non vale per Marco");
+
+    fsData["rooms/r1/weeks/w1"].eventTime = "22:00";
+    const late = await post("/rsvp", { roomId: "r1", weekId: "w1", uid: d.uid, date: d.date, time: d.time, answer: "no", key: d.key }, { e });
+    assert.equal(late.status, 409, "la proposta è cambiata dopo la notifica");
+});
+
+test("/rsvp dall'app: conta solo le risposte alla data attuale e dei membri", async () => {
+    setupNotify();
+    proposeWeek();
+    fsData["rooms/r1/weeks/w1/rsvp/marco"] = { answer: "si", date: "2026-12-10", time: "21:00" };   // data vecchia
+    fsData["rooms/r1/weeks/w1/rsvp/estraneo"] = { answer: "si", date: "2026-12-17", time: "21:00" }; // non membro
+    const res = await post("/rsvp", { roomId: "r1", weekId: "w1" }, { token: await signToken(), e: notifyEnv() });
+    assert.deepEqual(res.body, { ok: true, confirmed: false, yes: 1, needed: 2 });
+    fsData["rooms/r1/weeks/w1/rsvp/luca"] = { answer: "si", date: "2026-12-17", time: "21:00" };
+    const res2 = await post("/rsvp", { roomId: "r1", weekId: "w1" }, { token: await signToken(), e: notifyEnv() });
+    assert.equal(res2.body.confirmed, true);
+    const out = await post("/rsvp", { roomId: "r1", weekId: "w1" }, { token: await signToken(claims({ sub: "estraneo" })), e: notifyEnv() });
+    assert.equal(out.status, 403);
+});
+
+test("/notify: conferma dell'admin -> notifica di conferma, non quella di proposta", async () => {
+    setupNotify();
+    fsData["rooms/r1/weeks/w1"] = { ...fsData["rooms/r1/weeks/w1"], dateStatus: "confermata" };
+    await post("/notify", { roomId: "r1", weekId: "w1", kinds: ["confirmed"] }, { token: await signToken(), e: notifyEnv() });
+    assert.ok(pushes.length > 0);
+    assert.ok(pushes.every((m) => m.webpush.data.title.startsWith("✅ Serata confermata") && !m.webpush.data.rsvp));
+});
+
+// --- POST /admin/delete-user ------------------------------------------------------
+
+let authDeletes;
+let commits;
+let authDeleteStatus;
+function setupDelete() {
+    setupNotify();
+    authDeletes = []; commits = []; authDeleteStatus = 200;
+    fsData = {
+        "rooms/r1": { clubName: "Amici", members: ["utente-123", "spo", "giulia"], admins: ["spo"] },
+        "rooms/r2": { clubName: "Altri", members: ["giulia"], admins: [] },
+        "users/spo": { name: "Spo", nameKey: "spo" },
+        "usernames/spo": { uid: "spo" },
+        "users/spo/savedSuggestions/27205": { title: "Inception" }
+    };
+}
+
+const fetchBeforeDelete = globalThis.fetch;
+globalThis.fetch = async (input, init = {}) => {
+    const url = typeof input === "string" ? input : input.url;
+    if (url.startsWith("https://identitytoolkit.googleapis.com/")) {
+        assert.equal(init.headers.Authorization, "Bearer google-access");
+        authDeletes.push(JSON.parse(init.body).localId);
+        if (authDeleteStatus === 400) return jsonResponse({ error: { message: "USER_NOT_FOUND" } }, 400);
+        if (authDeleteStatus !== 200) return jsonResponse({ error: { message: "PERMISSION_DENIED" } }, authDeleteStatus);
+        return jsonResponse({ kind: "identitytoolkit#DeleteAccountResponse" });
+    }
+    if (url.endsWith(":commit") && authDeletes) {
+        commits.push(...JSON.parse(init.body).writes);
+        return jsonResponse({});
+    }
+    const list = url.match(/\/documents\/((?:[^/?]+\/[^/?]+\/)*[^/?]+)\?pageSize=300$/);
+    if (list && !init.method) {
+        const prefix = `${list[1]}/`;
+        const depth = prefix.split("/").length;
+        const documents = Object.keys(fsData).filter((k) => k.startsWith(prefix) && k.split("/").length === depth).map((k) => fsDoc(k, fsData[k]).found);
+        return jsonResponse({ documents });
+    }
+    return fetchBeforeDelete(input, init);
+};
+
+const SUPER = { email: "mattifabi@gmail.com", email_verified: true };
+
+test("/admin/delete-user: solo il super admin con email verificata", async () => {
+    setupDelete();
+    const e = notifyEnv();
+    const normal = await post("/admin/delete-user", { uid: "spo" }, { token: await signToken(), e });
+    assert.equal(normal.status, 403);
+    const unverified = await post("/admin/delete-user", { uid: "spo" }, { token: await signToken(claims({ ...SUPER, email_verified: false })), e });
+    assert.equal(unverified.status, 403);
+    assert.equal(authDeletes.length, 0);
+    const self = await post("/admin/delete-user", { uid: "utente-123" }, { token: await signToken(claims(SUPER)), e });
+    assert.equal(self.status, 400);
+    const bad = await post("/admin/delete-user", { uid: "../rooms" }, { token: await signToken(claims(SUPER)), e });
+    assert.equal(bad.status, 400);
+});
+
+test("/admin/delete-user: toglie accesso, username, dati personali e posto nelle stanze", async () => {
+    setupDelete();
+    const res = await post("/admin/delete-user", { uid: "spo" }, { token: await signToken(claims(SUPER)), e: notifyEnv() });
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.body, { ok: true, rooms: 1 });
+    assert.deepEqual(authDeletes, ["spo"]);
+    const deleted = commits.filter((w) => w.delete).map((w) => w.delete.slice(FS.length + 1)).sort();
+    assert.deepEqual(deleted, [
+        "rooms/r1/profiles/spo", "rooms/r2/profiles/spo", "usernames/spo", "users/spo",
+        "users/spo/notifications/settings", "users/spo/savedSuggestions/27205"
+    ]);
+    const transforms = commits.filter((w) => w.transform);
+    assert.equal(transforms.length, 1, "solo la stanza dove era membro");
+    assert.match(transforms[0].transform.document, /rooms\/r1$/);
+    assert.deepEqual(transforms[0].transform.fieldTransforms.map((t) => t.fieldPath), ["members", "admins"]);
+});
+
+test("/admin/delete-user: account già eliminato -> pulisce lo stesso; errore vero -> 502", async () => {
+    setupDelete();
+    authDeleteStatus = 400;
+    const again = await post("/admin/delete-user", { uid: "spo" }, { token: await signToken(claims(SUPER)), e: notifyEnv() });
+    assert.equal(again.status, 200);
+    setupDelete();
+    authDeleteStatus = 403;
+    const denied = await post("/admin/delete-user", { uid: "spo" }, { token: await signToken(claims(SUPER)), e: notifyEnv() });
+    assert.equal(denied.status, 502);
+    assert.equal(commits.length, 0, "senza togliere l'accesso non tocca i dati");
+});
+
+test("/admin/delete-user: lo username passato a un altro non viene liberato", async () => {
+    setupDelete();
+    fsData["usernames/spo"] = { uid: "giulia" };
+    await post("/admin/delete-user", { uid: "spo" }, { token: await signToken(claims(SUPER)), e: notifyEnv() });
+    assert.ok(!commits.some((w) => w.delete && w.delete.endsWith("usernames/spo")));
+});
+
+// --- POST /admin/remind -----------------------------------------------------------
+
+test("/admin/remind: solo super admin; manda lo stato attuale con 'Promemoria'", async () => {
+    setupNotify();
+    const e = notifyEnv();
+    const no = await post("/admin/remind", { roomId: "r1", weekId: "w1" }, { token: await signToken(), e });
+    assert.equal(no.status, 403);
+    const res = await post("/admin/remind", { roomId: "r1", weekId: "w1" }, { token: await signToken(claims(SUPER)), e });
+    assert.equal(res.status, 200);
+    const byToken = Object.fromEntries(pushes.map((m) => [m.token, m.webpush.data]));
+    assert.equal(byToken["tok-marco-1"].title, "🔔 Promemoria: Fabio propone «Dune»");
+    assert.equal(byToken["tok-marco-1"].silent, "0");
+    assert.match(byToken["tok-giulia"].title, /^🔔 Promemoria: Serata di Fabio/);
+    // Dopo il sollecito, risalvare la stessa serata non rimanda nulla.
+    pushes = [];
+    const after = await post("/notify", { roomId: "r1", weekId: "w1", kinds: ["film", "date"] }, { token: await signToken(), e });
+    assert.equal(after.body.sent, 0);
+});
+
+test("/admin/remind: due tocchi di fila -> il secondo è fermato", async () => {
+    setupNotify();
+    const e = notifyEnv();
+    const token = await signToken(claims(SUPER));
+    await post("/admin/remind", { roomId: "r1", weekId: "w1" }, { token, e });
+    const again = await post("/admin/remind", { roomId: "r1", weekId: "w1" }, { token, e });
+    assert.equal(again.status, 429);
+    assert.equal(again.body.error, "too_soon");
+});
+
+test("/admin/remind: data da confermare -> solo a chi non ha risposto, con i pulsanti", async () => {
+    setupNotify();
+    proposeWeek();
+    fsData["rooms/r1/weeks/w1/rsvp/marco"] = { answer: "no", date: "2026-12-17", time: "21:00" };
+    const res = await post("/admin/remind", { roomId: "r1", weekId: "w1" }, { token: await signToken(claims(SUPER)), e: notifyEnv() });
+    assert.equal(res.body.recipients, 2, "giulia e luca");
+    assert.deepEqual(pushes.map((m) => m.token), ["tok-giulia"]);
+    assert.equal(pushes[0].webpush.data.rsvp, "1");
+});
+
+test("/admin/remind: serata già vista o vuota -> niente", async () => {
+    setupNotify();
+    fsData["rooms/r1/weeks/w1"].status = "visto";
+    const res = await post("/admin/remind", { roomId: "r1", weekId: "w1" }, { token: await signToken(claims(SUPER)), e: notifyEnv() });
+    assert.deepEqual(res.body, { sent: 0, reason: "nothing" });
+    assert.equal(pushes.length, 0);
+});

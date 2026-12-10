@@ -324,6 +324,10 @@
                         <input type="date" id="edit-week-date" class="input min-w-0" aria-label="Giorno della serata">
                         <input type="time" id="edit-week-time" step="300" class="input w-28" aria-label="Ora della serata">
                     </div>
+                    <label id="edit-week-confirm-wrap" hidden class="mt-2 flex min-h-9 cursor-pointer items-center gap-2.5 text-xs text-zinc-200">
+                        <input type="checkbox" id="edit-week-confirm" class="h-4 w-4 accent-emerald-500"> Data già confermata (non serve chiedere a tutti)
+                    </label>
+                    <p id="edit-week-date-hint" class="mt-1 text-[11px] text-zinc-500">La data resta da confermare finché almeno metà della stanza risponde "Ci sono".</p>
                 </div>
                 <div>
                     <label for="edit-week-notes" class="label">Dove e note (facoltativo)</label>
@@ -396,6 +400,18 @@
                     <p class="text-[11px] text-zinc-500">Ti arriva un link sulla nuova email: l'email cambia solo quando lo apri. Poi accedi con quella nuova.</p>
                 </form>
             </div>
+            <div id="notify-box" class="space-y-2.5 border-t border-zinc-800 pt-4">
+                <h4 class="flex items-center gap-1.5 text-sm font-bold text-white"><span aria-hidden="true">🔔</span> Notifiche</h4>
+                <p id="notify-status" aria-live="polite" class="text-[11px] leading-relaxed text-zinc-400">...</p>
+                <button type="button" id="notify-toggle" data-action="notify-toggle" hidden class="btn-secondary w-full py-2.5">Attiva su questo dispositivo</button>
+                <fieldset class="space-y-1.5">
+                    <legend class="mb-1 text-[11px] text-zinc-400">Avvisami quando, nelle mie stanze:</legend>
+                    <label class="flex min-h-9 cursor-pointer items-center gap-2.5 text-xs text-zinc-200"><input type="checkbox" data-notify="film" class="h-4 w-4 accent-amber-500"> qualcuno propone o cambia il film</label>
+                    <label class="flex min-h-9 cursor-pointer items-center gap-2.5 text-xs text-zinc-200"><input type="checkbox" data-notify="date" class="h-4 w-4 accent-amber-500"> viene fissata o spostata la data della serata</label>
+                    <label class="flex min-h-9 cursor-pointer items-center gap-2.5 text-xs text-zinc-200"><input type="checkbox" data-notify="seen" class="h-4 w-4 accent-amber-500"> un film è segnato Visto (per andare a votare)</label>
+                </fieldset>
+                <p class="text-[11px] text-zinc-500">Le scelte valgono per tutti i tuoi dispositivi. Le modifiche fatte da te non ti mandano notifiche.</p>
+            </div>
             <div class="grid grid-cols-2 gap-2 border-t border-zinc-800 pt-4">
                 <button type="button" data-action="send-password-reset" class="btn-secondary py-2.5">Cambia password</button>
                 <button type="button" data-action="logout" class="rounded-xl border border-rose-800/50 bg-rose-950/60 py-2.5 text-xs font-semibold text-rose-400 transition hover:bg-rose-900/70">Esci</button>
@@ -425,13 +441,30 @@
                         <div id="settings-members" class="space-y-1.5"></div>
                         <p id="settings-admin-hint" class="mt-1.5 text-[11px] text-zinc-500"></p>
                     </div>
+                    <div id="settings-former-box" hidden>
+                        <p class="label">Usciti dalla stanza</p>
+                        <div id="settings-former" class="space-y-1.5"></div>
+                        <p class="mt-1.5 text-[11px] text-zinc-500">⛔ Blocca: non potrà rientrare nemmeno con un link valido. Vale dopo "Salva stanza".</p>
+                    </div>
+                    <div id="settings-blocked-box" hidden>
+                        <p class="label">Bloccati</p>
+                        <div id="settings-blocked" class="space-y-1.5"></div>
+                    </div>
                     <button type="submit" class="btn-primary w-full py-2.5">Salva stanza</button>
                 </form>
 
                 <div class="space-y-2.5 border-t border-zinc-800 pt-4">
                     <h4 class="text-xs font-bold uppercase tracking-wider text-zinc-300">Inviti</h4>
                     <p class="text-[11px] text-zinc-400">Crea un link e mandalo nel gruppo: chi lo apre si registra con nome, email e password ed entra subito. Il link vale 7 giorni e puoi revocarlo quando vuoi.</p>
-                    <button type="button" data-action="create-invite" class="btn-secondary w-full py-2.5 text-amber-400">+ Crea link d'invito</button>
+                    <label class="flex cursor-pointer items-start gap-2.5 rounded-xl border border-zinc-800 bg-zinc-800/40 p-3">
+                        <input type="checkbox" id="settings-joins-closed" class="mt-0.5 h-4 w-4 shrink-0 accent-amber-500">
+                        <span>
+                            <span class="block text-sm font-semibold text-zinc-100">Stanza chiusa ai nuovi ingressi</span>
+                            <span class="block text-[11px] text-zinc-400">Nessuno entra più, nemmeno con un link già mandato. Chi è dentro resta. Puoi riaprirla quando vuoi.</span>
+                        </span>
+                    </label>
+                    <button type="button" id="create-invite-btn" data-action="create-invite" class="btn-secondary w-full py-2.5 text-amber-400 disabled:opacity-40">+ Crea link d'invito</button>
+                    <p id="invites-closed-hint" hidden class="text-[11px] text-amber-400/90">Con la stanza chiusa i link qui sotto non funzionano.</p>
                     <div id="invites-list" class="space-y-2"></div>
                 </div>
 
@@ -454,6 +487,17 @@
                 <p>Titoli, copertine e schede dei film vengono da <a href="https://www.themoviedb.org/" target="_blank" rel="noopener" class="font-semibold text-zinc-400 underline hover:text-zinc-200">TMDB</a>.</p>
                 <p lang="en">This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
             </div>
+        </div>
+    </div>
+
+    <!-- MODALE: "Ci sei?" per una data proposta -->
+    <div id="rsvp-modal" hidden class="modal">
+        <div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="rsvp-modal-title">
+            <div class="flex items-center justify-between border-b border-zinc-800 pb-3">
+                <span class="text-[11px] font-bold uppercase tracking-wider text-amber-400">📅 Data proposta</span>
+                <button type="button" data-action="close-modal" class="modal-close" aria-label="Chiudi">✕</button>
+            </div>
+            <div id="rsvp-modal-body" class="space-y-3"></div>
         </div>
     </div>
 
