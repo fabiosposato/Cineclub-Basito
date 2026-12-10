@@ -250,7 +250,8 @@ si conta in KV con la chiave `ai:<uid>:<giorno UTC>`; se l'IA o TMDB falliscono,
 Notifiche: dopo un salvataggio il sito chiama `POST /notify` con stanza, settimana e cosa pensa sia cambiato. Il
 Worker non si fida: con l'account di servizio legge stanza e settimana da Firestore, controlla che chi chiama sia
 membro, confronta con l'ultima versione notificata (KV `notify-week:<stanza>:<settimana>`) e manda solo i
-cambiamenti veri, con Firebase Cloud Messaging, a chi li ha scelti. I token scaduti si tolgono da soli. Al massimo
+cambiamenti veri, con Firebase Cloud Messaging, a chi li ha scelti. Una correzione entro 10 minuti dall'ultima
+notifica che ha suonato sostituisce quella notifica senza suonare (stesso `tag`, `silent`). I token scaduti si tolgono da soli. Al massimo
 40 salvataggi con notifica al giorno per utente. Il testo della notifica si costruisce dai dati di Firestore,
 mai da quello che manda il sito. La chiave pubblica per le notifiche è `VAPID_KEY` in `js/firebase-config.js`.
 

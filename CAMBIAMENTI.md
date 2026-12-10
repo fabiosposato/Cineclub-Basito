@@ -17,6 +17,8 @@ L'ultimo giro di lavoro è sul branch `notifiche`; più sotto ci sono i giri pre
   dicembre alle 21:30». Un tocco apre il Cineclub.
 - Arrivano a tutti i membri della stanza **tranne chi ha fatto la modifica**, e solo per **modifiche vere**: chi
   risalva cambiando solo le note non manda nulla.
+- **Correzioni veloci senza raffiche:** la notifica parte subito; se la stessa settimana cambia di nuovo entro 10
+  minuti, la notifica già arrivata si aggiorna **senza suonare**. Dopo 10 minuti una nuova modifica suona di nuovo.
 - **iPhone:** le notifiche funzionano solo se il Cineclub è aggiunto alla schermata Home e aperto da lì. Il
   profilo lo spiega a chi è nel browser.
 
@@ -30,7 +32,8 @@ Guida, punto 3c:
 5. Unisci la PR; poi ognuno attiva le notifiche dal profilo.
 
 ### Come l'abbiamo provata
-- **Servizio:** 58 test automatici, 8 nuovi per `/notify`: chi riceve cosa secondo le scelte, mai chi salva,
+- **Servizio:** 59 test automatici, 9 nuovi per `/notify`: chi riceve cosa secondo le scelte, mai chi salva,
+  correzioni entro 10 minuti silenziose,
   niente doppioni, il sito non può inventare cambiamenti, solo membri, token scaduti tolti, limite giornaliero,
   firma dell'account di servizio verificata.
 - **App nel browser** (Firebase e servizio simulati): attivazione e disattivazione, scelte salvate, richiesta

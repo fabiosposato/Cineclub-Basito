@@ -103,7 +103,9 @@ self.addEventListener("push", (event) => {
     event.waitUntil(self.registration.showNotification(title, {
         body: typeof d.body === "string" ? d.body : "",
         tag: typeof d.tag === "string" ? d.tag : undefined,
-        renotify: !!d.tag,
+        // Correzione entro pochi minuti: sostituisce la notifica della stessa settimana senza suonare.
+        renotify: !!d.tag && d.silent !== "1",
+        silent: d.silent === "1",
         icon: "./icons/icon-192.png",
         badge: "./icons/icon-192.png",
         data: { roomId: d.roomId || "" }

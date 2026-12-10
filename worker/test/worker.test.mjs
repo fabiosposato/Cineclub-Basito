@@ -858,3 +858,26 @@ test("/notify: senza account di servizio -> upstream", async () => {
     const res = await post("/notify", { roomId: "r1", weekId: "w1", kinds: ["film"] }, { token: await signToken(), e: { ...env, QUOTA: makeKv() } });
     assert.equal(res.status, 502);
 });
+
+test("/notify: correzione entro 10 minuti -> stessa notifica, in silenzio; dopo 10 minuti suona di nuovo", async () => {
+    setupNotify();
+    const e = notifyEnv();
+    const token = await signToken();
+    await post("/notify", { roomId: "r1", weekId: "w1", kinds: ["film", "date"] }, { token, e });
+    assert.ok(pushes.every((m) => m.webpush.data.silent === "0"), "la prima suona");
+    const firstLoud = JSON.parse(e.QUOTA.store.get("notify-week:r1:w1")).loudAt;
+
+    pushes = [];
+    fsData["rooms/r1/weeks/w1"].eventTime = "21:30";
+    await post("/notify", { roomId: "r1", weekId: "w1", kinds: ["date"] }, { token, e });
+    assert.ok(pushes.length > 0 && pushes.every((m) => m.webpush.data.silent === "1" && m.webpush.data.tag === "week-w1"), "la correzione è silenziosa");
+    assert.equal(JSON.parse(e.QUOTA.store.get("notify-week:r1:w1")).loudAt, firstLoud, "la finestra non si allunga");
+
+    // Undici minuti dopo l'ultima che ha suonato
+    const snap = JSON.parse(e.QUOTA.store.get("notify-week:r1:w1"));
+    e.QUOTA.store.set("notify-week:r1:w1", JSON.stringify({ ...snap, loudAt: Date.now() - 11 * 60 * 1000 }));
+    pushes = [];
+    fsData["rooms/r1/weeks/w1"].eventDate = "2026-12-18";
+    await post("/notify", { roomId: "r1", weekId: "w1", kinds: ["date"] }, { token, e });
+    assert.ok(pushes.length > 0 && pushes.every((m) => m.webpush.data.silent === "0"), "dopo 10 minuti suona");
+});

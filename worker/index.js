@@ -746,6 +746,7 @@ const NOTIFY_KINDS = ["film", "date", "seen"];
 const NOTIFY_DEFAULTS = { film: true, date: true, seen: false };
 const NOTIFY_DAILY_LIMIT = 40;          // salvataggi con notifica al giorno per utente
 const NOTIFY_SNAPSHOT_TTL = 120 * 24 * 3600;
+const NOTIFY_QUIET_MS = 10 * 60 * 1000;  // correzioni entro 10 minuti: aggiornano la notifica senza suonare
 const MAX_PUSH_PER_REQUEST = 40;        // i Worker gratuiti hanno 50 sottorichieste per chiamata
 const SAFE_ID = /^[A-Za-z0-9_-]{1,128}$/;
 
@@ -987,7 +988,13 @@ async function notify(user, request, env, ctx, cors) {
         && (!previous || previous.eventDate !== current.eventDate || previous.eventTime !== current.eventTime)) changed.push("date");
     if (input.kinds.includes("seen") && current.status === "visto" && current.movieTitle
         && (!previous || previous.status !== "visto")) changed.push("seen");
-    await env.QUOTA.put(snapshotKey, JSON.stringify(current), { expirationTtl: NOTIFY_SNAPSHOT_TTL });
+    // Se la stessa settimana ha già fatto suonare i telefoni da meno di 10 minuti, la nuova notifica
+    // sostituisce la vecchia (stesso tag) in silenzio. La finestra parte dall'ultima notifica che ha suonato.
+    const now = Date.now();
+    const loudAt = Number(previous?.loudAt) || 0;
+    const quiet = changed.length > 0 && now - loudAt < NOTIFY_QUIET_MS;
+    await env.QUOTA.put(snapshotKey, JSON.stringify({ ...current, loudAt: changed.length && !quiet ? now : loudAt }),
+        { expirationTtl: NOTIFY_SNAPSHOT_TTL });
     if (!changed.length) return json({ sent: 0 }, 200, cors);
     await env.QUOTA.put(countKey, String(count + 1), { expirationTtl: QUOTA_TTL });
 
@@ -1007,7 +1014,7 @@ async function notify(user, request, env, ctx, cors) {
         const tokens = Array.isArray(settings.tokens) ? settings.tokens.filter((t) => typeof t === "string" && t.length < 4096).slice(0, 10) : [];
         if (!wanted.length || !tokens.length) continue;
         const text = notificationText(wanted, { proposerName, movie, eventDate: current.eventDate, eventTime: current.eventTime, startDate: week.startDate, club });
-        const data = { title: text.title, body: text.body, tag: `week-${input.weekId}`, roomId: input.roomId };
+        const data = { title: text.title, body: text.body, tag: `week-${input.weekId}`, roomId: input.roomId, silent: quiet ? "1" : "0" };
         for (const t of tokens) jobs.push({ uid, pushToken: t, data });
     }
 
