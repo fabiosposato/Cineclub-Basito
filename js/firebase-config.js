@@ -28,7 +28,7 @@ export const WORKER_URL = "https://cineclubbasito.mattifabi.workers.dev";
 
 // Chiave pubblica per le notifiche push (Firebase Console > Impostazioni progetto > Cloud Messaging >
 // Certificati web push > "Coppia di chiavi"). Non è un segreto. Finché è vuota le notifiche sono spente.
-export const VAPID_KEY = "";
+export const VAPID_KEY = "BNrRZa4hvHEkHtEHtkSC4NjNdSflvekAmv1TBtWAPxsJYrkpbJQHAXng_WXfRDT6Gns6BlzqG_E4VtIU42x2Qvg";
 
 // Solo per le prove in locale: aprendo l'app con ?emulatori nell'indirizzo si collega agli
 // emulatori Firebase sul proprio computer invece che al progetto vero.
