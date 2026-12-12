@@ -154,10 +154,6 @@
                 </div>
 
                 <div class="flex shrink-0 items-center gap-1.5">
-                    <button type="button" data-action="open-profile" class="flex items-center gap-1.5 rounded-xl border border-zinc-700/60 bg-zinc-800/90 px-2.5 py-1.5 text-xs font-semibold text-zinc-200 transition hover:bg-zinc-700 active:scale-95" title="Il tuo profilo">
-                        <span id="header-role-icon" class="text-amber-400">👤</span>
-                        <span id="header-user-name" class="max-w-[90px] truncate">...</span>
-                    </button>
                     <button type="button" id="superadmin-btn" hidden data-action="open-superadmin" class="btn-icon" title="Pannello super admin" aria-label="Pannello super admin">🛡️</button>
                     <button type="button" data-action="open-install" class="btn-icon text-amber-400" title="Installa come app" aria-label="Installa come app">
                         <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
@@ -274,10 +270,93 @@
                 </div>
                 <p class="border-t border-zinc-800 pt-3 text-[10px] leading-relaxed text-zinc-500">Consigli, dati e copertine da <a href="https://www.themoviedb.org/" target="_blank" rel="noopener" class="underline hover:text-zinc-300">TMDB</a>. <span lang="en">This product uses the TMDB API but is not endorsed or certified by TMDB.</span></p>
             </section>
+            <!-- PROFILO: la mia lista e le impostazioni -->
+            <section id="view-io" hidden class="space-y-5">
+                <div class="flex items-center gap-3">
+                    <div id="io-avatar" class="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-amber-500/15 text-lg font-extrabold text-amber-400" aria-hidden="true">?</div>
+                    <div class="min-w-0">
+                        <h2 id="io-name" class="truncate text-lg font-bold text-white">...</h2>
+                        <p id="io-role" class="truncate text-xs text-zinc-400"></p>
+                    </div>
+                </div>
+
+                <div class="space-y-3">
+                    <div class="flex items-end justify-between gap-2">
+                        <div>
+                            <h3 class="flex items-center gap-1.5 text-sm font-bold text-amber-400"><span aria-hidden="true">📋</span> La mia lista</h3>
+                            <p class="text-[11px] text-zinc-500">Solo tua: i film che vuoi vedere. Quelli visti finiscono nei Visti.</p>
+                        </div>
+                        <button type="button" data-action="open-import" class="btn-secondary shrink-0 py-1.5">⤓ Importa</button>
+                    </div>
+                    <div>
+                        <label for="list-search" class="sr-only">Cerca un film da aggiungere</label>
+                        <input type="search" id="list-search" maxlength="100" class="input" placeholder="Aggiungi un film: cerca il titolo..." autocomplete="off" autocapitalize="off" spellcheck="false">
+                        <div id="list-search-results" class="mt-1.5" aria-live="polite"></div>
+                    </div>
+                    <div class="flex gap-1.5 rounded-xl bg-zinc-900 p-1" role="tablist" aria-label="La mia lista">
+                        <button type="button" role="tab" id="list-tab-tosee" data-action="list-tab" data-tab="tosee" aria-selected="true" class="flex-1 rounded-lg py-1.5 text-xs font-semibold text-zinc-400 transition aria-selected:bg-zinc-700 aria-selected:text-white">Da vedere</button>
+                        <button type="button" role="tab" id="list-tab-seen" data-action="list-tab" data-tab="seen" aria-selected="false" class="flex-1 rounded-lg py-1.5 text-xs font-semibold text-zinc-400 transition aria-selected:bg-zinc-700 aria-selected:text-white">Visti</button>
+                    </div>
+                    <div id="list-box" role="tabpanel"></div>
+                </div>
+
+                <div class="card space-y-4 p-4">
+                    <h3 class="flex items-center gap-1.5 text-sm font-bold text-white"><span aria-hidden="true">⚙️</span> Profilo e impostazioni</h3>
+                    <form id="form-profile" class="space-y-3" novalidate>
+                        <div>
+                            <label for="profile-name" class="label">Username</label>
+                            <input type="text" id="profile-name" required maxlength="24" autocapitalize="off" class="input">
+                            <p id="profile-name-hint" class="mt-1 text-[11px]"></p>
+                        </div>
+                        <p id="profile-error" hidden class="form-error"></p>
+                        <button type="submit" class="btn-primary w-full">Salva username</button>
+                        <p id="profile-role" class="text-xs text-zinc-400"></p>
+                    </form>
+                    <div class="space-y-2.5 border-t border-zinc-800 pt-4">
+                        <div class="flex items-center justify-between gap-2">
+                            <p class="min-w-0 truncate text-xs text-zinc-400">Email: <span id="profile-email" class="font-semibold text-zinc-200"></span></p>
+                            <button type="button" data-action="toggle-email-form" class="shrink-0 text-xs font-semibold text-amber-400 hover:text-amber-300">Cambia email</button>
+                        </div>
+                        <div id="profile-verify-box" hidden class="space-y-2 rounded-xl border border-amber-700/50 bg-amber-950/40 p-3 text-[11px] text-amber-200">
+                            <p>Questa è l'email del super admin, ma non è ancora verificata: i poteri da super admin si attivano dopo la verifica.</p>
+                            <button type="button" data-action="send-verification" class="btn-secondary py-1.5 text-amber-400">Mandami il link di verifica</button>
+                        </div>
+                        <form id="form-email" hidden class="space-y-2.5 rounded-xl border border-zinc-800 bg-zinc-950/50 p-3" novalidate>
+                            <div>
+                                <label for="email-new" class="label">Nuova email</label>
+                                <input type="email" id="email-new" autocomplete="email" inputmode="email" class="input" placeholder="nome@esempio.it">
+                            </div>
+                            <div>
+                                <label for="email-password" class="label">Password attuale</label>
+                                <input type="password" id="email-password" autocomplete="current-password" class="input">
+                            </div>
+                            <p id="email-error" hidden class="form-error"></p>
+                            <button type="submit" class="btn-primary w-full py-2.5">Manda il link di conferma</button>
+                            <p class="text-[11px] text-zinc-500">Ti arriva un link sulla nuova email: l'email cambia solo quando lo apri. Poi accedi con quella nuova.</p>
+                        </form>
+                    </div>
+                    <div id="notify-box" class="space-y-2.5 border-t border-zinc-800 pt-4">
+                        <h4 class="flex items-center gap-1.5 text-sm font-bold text-white"><span aria-hidden="true">🔔</span> Notifiche</h4>
+                        <p id="notify-status" aria-live="polite" class="text-[11px] leading-relaxed text-zinc-400">...</p>
+                        <button type="button" id="notify-toggle" data-action="notify-toggle" hidden class="btn-secondary w-full py-2.5">Attiva su questo dispositivo</button>
+                        <fieldset class="space-y-1.5">
+                            <legend class="mb-1 text-[11px] text-zinc-400">Avvisami quando, nelle mie stanze:</legend>
+                            <label class="flex min-h-9 cursor-pointer items-center gap-2.5 text-xs text-zinc-200"><input type="checkbox" data-notify="film" class="h-4 w-4 accent-amber-500"> qualcuno propone o cambia il film</label>
+                            <label class="flex min-h-9 cursor-pointer items-center gap-2.5 text-xs text-zinc-200"><input type="checkbox" data-notify="date" class="h-4 w-4 accent-amber-500"> viene fissata o spostata la data della serata</label>
+                            <label class="flex min-h-9 cursor-pointer items-center gap-2.5 text-xs text-zinc-200"><input type="checkbox" data-notify="seen" class="h-4 w-4 accent-amber-500"> un film è segnato Visto (per andare a votare)</label>
+                        </fieldset>
+                        <p class="text-[11px] text-zinc-500">Le scelte valgono per tutti i tuoi dispositivi. Le modifiche fatte da te non ti mandano notifiche.</p>
+                    </div>
+                    <div class="grid grid-cols-2 gap-2 border-t border-zinc-800 pt-4">
+                        <button type="button" data-action="send-password-reset" class="btn-secondary py-2.5">Cambia password</button>
+                        <button type="button" data-action="logout" class="rounded-xl border border-rose-800/50 bg-rose-950/60 py-2.5 text-xs font-semibold text-rose-400 transition hover:bg-rose-900/70">Esci</button>
+                    </div>
+                </div>
+            </section>
         </main>
 
         <nav class="fixed inset-x-0 bottom-0 z-30 border-t border-zinc-800/90 bg-cinema-950/95 pb-[max(0.25rem,env(safe-area-inset-bottom))] backdrop-blur-lg">
-            <div class="mx-auto grid max-w-2xl grid-cols-4 gap-1 px-2 pt-2">
+            <div class="mx-auto grid max-w-2xl grid-cols-5 gap-0.5 px-1 pt-2">
                 <button type="button" data-action="switch-tab" data-tab="calendar" id="nav-calendar" class="nav-btn">
                     <svg class="mb-0.5 h-5 w-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
                     <span class="text-[11px] font-semibold">Calendario</span>
@@ -293,6 +372,10 @@
                 <button type="button" data-action="switch-tab" data-tab="consigliami" id="nav-consigliami" class="nav-btn">
                     <svg class="mb-0.5 h-5 w-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg>
                     <span class="text-[11px] font-semibold">Consigliami</span>
+                </button>
+                <button type="button" data-action="switch-tab" data-tab="io" id="nav-io" class="nav-btn">
+                    <svg class="mb-0.5 h-5 w-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"/></svg>
+                    <span class="text-[11px] font-semibold">Profilo</span>
                 </button>
             </div>
         </nav>
@@ -322,6 +405,7 @@
                             role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="movie-results"
                             autocomplete="off" autocapitalize="off" spellcheck="false">
                         <ul id="movie-results" role="listbox" aria-label="Film trovati" hidden class="mt-1 max-h-72 overflow-y-auto rounded-xl border border-zinc-700 bg-cinema-850 py-1 shadow-2xl"></ul>
+                        <div id="list-propose" hidden></div>
                     </div>
                     <div id="movie-picked" hidden></div>
                     <p id="movie-search-status" aria-live="polite" class="mt-1 min-h-4 text-[11px] text-zinc-500"></p>
@@ -372,60 +456,51 @@
     </div>
 
     <!-- MODALE: profilo -->
-    <div id="profile-modal" hidden class="modal">
+    <!-- MODALE: film della lista senza TMDB (titolo libero) -->
+    <div id="list-item-modal" hidden class="modal">
+        <div class="modal-panel">
+            <div class="flex items-start justify-between gap-3 border-b border-zinc-800 pb-3">
+                <div class="flex min-w-0 items-center gap-3">
+                    <span class="flex h-16 w-11 shrink-0 items-center justify-center rounded-lg bg-zinc-800 text-zinc-600" aria-hidden="true">🎞️</span>
+                    <div class="min-w-0">
+                        <h3 id="list-item-title" class="text-base font-bold leading-tight text-white"></h3>
+                        <p id="list-item-sub" class="mt-0.5 text-[11px] text-zinc-400"></p>
+                    </div>
+                </div>
+                <button type="button" data-action="close-modal" class="modal-close shrink-0" aria-label="Chiudi">✕</button>
+            </div>
+            <div id="list-item-actions"></div>
+        </div>
+    </div>
+
+    <!-- MODALE: importa nella mia lista -->
+    <div id="import-modal" hidden class="modal">
         <div class="modal-panel">
             <div class="flex items-center justify-between border-b border-zinc-800 pb-3">
-                <h3 class="text-base font-bold text-white">Il tuo profilo</h3>
+                <div>
+                    <h3 class="text-base font-bold text-white">Importa nella tua lista</h3>
+                    <p class="text-[11px] text-zinc-400">Da una nota, un messaggio o un altro elenco</p>
+                </div>
                 <button type="button" data-action="close-modal" class="modal-close" aria-label="Chiudi">✕</button>
             </div>
-            <form id="form-profile" class="space-y-3" novalidate>
-                <div>
-                    <label for="profile-name" class="label">Username</label>
-                    <input type="text" id="profile-name" required maxlength="24" autocapitalize="off" class="input">
-                    <p id="profile-name-hint" class="mt-1 text-[11px]"></p>
-                </div>
-                <p id="profile-error" hidden class="form-error"></p>
-                <button type="submit" class="btn-primary w-full">Salva username</button>
-                <p id="profile-role" class="text-xs text-zinc-400"></p>
-            </form>
-            <div class="space-y-2.5 border-t border-zinc-800 pt-4">
+            <div id="import-step-text" class="space-y-3">
+                <p class="text-xs leading-relaxed text-zinc-300">Apri la nota con i tuoi film, copia tutto e incollalo qui: un titolo per riga. Vanno bene anche elenchi puntati o numerati e l'anno, per esempio <span class="text-zinc-100">Heat (1995)</span>.</p>
+                <label for="import-text" class="sr-only">Titoli da importare</label>
+                <textarea id="import-text" rows="9" maxlength="20000" class="input resize-none font-sans" placeholder="Heat (1995)&#10;Parasite&#10;- Il sorpasso&#10;1. Dune"></textarea>
                 <div class="flex items-center justify-between gap-2">
-                    <p class="min-w-0 truncate text-xs text-zinc-400">Email: <span id="profile-email" class="font-semibold text-zinc-200"></span></p>
-                    <button type="button" data-action="toggle-email-form" class="shrink-0 text-xs font-semibold text-amber-400 hover:text-amber-300">Cambia email</button>
+                    <span id="import-count" class="text-[11px] text-zinc-500"></span>
+                    <span class="text-[11px] text-zinc-500">Fino a 150 titoli alla volta</span>
                 </div>
-                <div id="profile-verify-box" hidden class="space-y-2 rounded-xl border border-amber-700/50 bg-amber-950/40 p-3 text-[11px] text-amber-200">
-                    <p>Questa è l'email del super admin, ma non è ancora verificata: i poteri da super admin si attivano dopo la verifica.</p>
-                    <button type="button" data-action="send-verification" class="btn-secondary py-1.5 text-amber-400">Mandami il link di verifica</button>
+                <button type="button" data-action="import-start" class="btn-primary w-full">Cerca i film</button>
+            </div>
+            <div id="import-step-review" hidden class="space-y-3">
+                <p id="import-progress" aria-live="polite" class="text-xs text-zinc-300"></p>
+                <ul id="import-rows" class="max-h-[55vh] divide-y divide-zinc-800 overflow-y-auto rounded-xl border border-zinc-800"></ul>
+                <div class="grid grid-cols-[auto_1fr] gap-2">
+                    <button type="button" data-action="import-back" class="btn-secondary py-2.5">← Testo</button>
+                    <button type="button" id="import-add-btn" data-action="import-add" class="btn-primary py-2.5 disabled:opacity-50">Aggiungi</button>
                 </div>
-                <form id="form-email" hidden class="space-y-2.5 rounded-xl border border-zinc-800 bg-zinc-950/50 p-3" novalidate>
-                    <div>
-                        <label for="email-new" class="label">Nuova email</label>
-                        <input type="email" id="email-new" autocomplete="email" inputmode="email" class="input" placeholder="nome@esempio.it">
-                    </div>
-                    <div>
-                        <label for="email-password" class="label">Password attuale</label>
-                        <input type="password" id="email-password" autocomplete="current-password" class="input">
-                    </div>
-                    <p id="email-error" hidden class="form-error"></p>
-                    <button type="submit" class="btn-primary w-full py-2.5">Manda il link di conferma</button>
-                    <p class="text-[11px] text-zinc-500">Ti arriva un link sulla nuova email: l'email cambia solo quando lo apri. Poi accedi con quella nuova.</p>
-                </form>
-            </div>
-            <div id="notify-box" class="space-y-2.5 border-t border-zinc-800 pt-4">
-                <h4 class="flex items-center gap-1.5 text-sm font-bold text-white"><span aria-hidden="true">🔔</span> Notifiche</h4>
-                <p id="notify-status" aria-live="polite" class="text-[11px] leading-relaxed text-zinc-400">...</p>
-                <button type="button" id="notify-toggle" data-action="notify-toggle" hidden class="btn-secondary w-full py-2.5">Attiva su questo dispositivo</button>
-                <fieldset class="space-y-1.5">
-                    <legend class="mb-1 text-[11px] text-zinc-400">Avvisami quando, nelle mie stanze:</legend>
-                    <label class="flex min-h-9 cursor-pointer items-center gap-2.5 text-xs text-zinc-200"><input type="checkbox" data-notify="film" class="h-4 w-4 accent-amber-500"> qualcuno propone o cambia il film</label>
-                    <label class="flex min-h-9 cursor-pointer items-center gap-2.5 text-xs text-zinc-200"><input type="checkbox" data-notify="date" class="h-4 w-4 accent-amber-500"> viene fissata o spostata la data della serata</label>
-                    <label class="flex min-h-9 cursor-pointer items-center gap-2.5 text-xs text-zinc-200"><input type="checkbox" data-notify="seen" class="h-4 w-4 accent-amber-500"> un film è segnato Visto (per andare a votare)</label>
-                </fieldset>
-                <p class="text-[11px] text-zinc-500">Le scelte valgono per tutti i tuoi dispositivi. Le modifiche fatte da te non ti mandano notifiche.</p>
-            </div>
-            <div class="grid grid-cols-2 gap-2 border-t border-zinc-800 pt-4">
-                <button type="button" data-action="send-password-reset" class="btn-secondary py-2.5">Cambia password</button>
-                <button type="button" data-action="logout" class="rounded-xl border border-rose-800/50 bg-rose-950/60 py-2.5 text-xs font-semibold text-rose-400 transition hover:bg-rose-900/70">Esci</button>
+                <p class="text-[10px] text-zinc-500">Ricerca e copertine da TMDB. Quelli già nella tua lista non vengono aggiunti due volte.</p>
             </div>
         </div>
     </div>

@@ -40,6 +40,13 @@ statico e gira su GitHub Pages: https://fabiosposato.github.io/Cineclub-Basito/
   dai pulsanti della notifica. La data si conferma da sola quando i "ci sono" arrivano ad almeno metà dei membri
   (con 4 membri ne bastano 2); chi gestisce la stanza può confermarla comunque, dalla card o dal modale. Le date
   già presenti prima di questa funzione valgono come confermate.
+- **Profilo e la mia lista.** L'ultima voce del menu in basso: in cima c'è **La mia lista**, privata, con i film che
+  si vogliono vedere (copertine e titoli da TMDB). Si aggiungono cercandoli, dalla scheda di un film
+  (**＋ Aggiungi alla mia lista**) o con **⤓ Importa**: si incolla un elenco (per esempio una nota del telefono, anche
+  una checklist) e l'app cerca ogni titolo su TMDB; i film non trovati entrano lo stesso, senza copertina. Quelli
+  spuntati nella checklist vanno nei **Visti**. Un film passa nei Visti da solo quando il club segna Visto la serata
+  con quel film, oppure con **✓ L'ho visto**. Nel **Proponi film** i "da vedere" compaiono sotto la ricerca
+  (**Dalla tua lista**). Sotto la lista ci sono username, email, notifiche, password ed Esci.
 - **Notifiche.** Dal profilo ognuno attiva le notifiche sui suoi dispositivi e sceglie quando riceverle: film
   proposto o cambiato, data della serata fissata o spostata, film segnato Visto. Arrivano a tutti i membri della
   stanza tranne chi ha fatto la modifica, e solo per modifiche vere (risalvare uguale non manda nulla). Su iPhone
@@ -58,7 +65,7 @@ statico e gira su GitHub Pages: https://fabiosposato.github.io/Cineclub-Basito/
 ### Username
 Ognuno ha un **username unico**, lo stesso in tutte le stanze: due persone non possono avere lo stesso nome (non
 contano maiuscole e minuscole, "Fabio" e "fabio" sono lo stesso). Lo si sceglie alla registrazione e lo si cambia da
-**Profilo** (il pulsante col proprio nome in alto); mentre si scrive l'app dice subito se è libero. Il super admin può
+**Profilo** (l'ultima voce del menu in basso); mentre si scrive l'app dice subito se è libero. Il super admin può
 cambiare lo username di chiunque.
 
 Chi aveva già un account prima degli username unici riceve in automatico il nome che usava nel cineclub. Se quel nome

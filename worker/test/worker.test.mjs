@@ -1029,7 +1029,8 @@ function setupDelete() {
         "rooms/r2": { clubName: "Altri", members: ["giulia"], admins: [] },
         "users/spo": { name: "Spo", nameKey: "spo" },
         "usernames/spo": { uid: "spo" },
-        "users/spo/savedSuggestions/27205": { title: "Inception" }
+        "users/spo/savedSuggestions/27205": { title: "Inception" },
+        "users/spo/watchlist/603": { title: "Matrix" }
     };
 }
 
@@ -1082,7 +1083,7 @@ test("/admin/delete-user: toglie accesso, username, dati personali e posto nelle
     const deleted = commits.filter((w) => w.delete).map((w) => w.delete.slice(FS.length + 1)).sort();
     assert.deepEqual(deleted, [
         "rooms/r1/profiles/spo", "rooms/r2/profiles/spo", "usernames/spo", "users/spo",
-        "users/spo/notifications/settings", "users/spo/savedSuggestions/27205"
+        "users/spo/notifications/settings", "users/spo/savedSuggestions/27205", "users/spo/watchlist/603"
     ]);
     const transforms = commits.filter((w) => w.transform);
     assert.equal(transforms.length, 1, "solo la stanza dove era membro");
