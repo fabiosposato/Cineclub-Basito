@@ -1,7 +1,7 @@
 // Test della logica di "La mia lista": node --test test/lista.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseImportText, cleanLine, searchQueries, bestMatch, normTitle, toMarkSeenByClub, splitList, proposable, IMPORT_MAX, freeKey, FREE_KEY_RE, itemKey, clubSawItem } from "../js/lista-logica.js";
+import { parseCsv, rowsFromCsv, fileKind, letterboxdCsv, mergeAction, parseImportText, cleanLine, searchQueries, bestMatch, normTitle, toMarkSeenByClub, splitList, proposable, IMPORT_MAX, freeKey, FREE_KEY_RE, itemKey, clubSawItem } from "../js/lista-logica.js";
 
 const titles = (text) => parseImportText(text).map((r) => [r.title, r.year]);
 
@@ -218,4 +218,54 @@ test("pulizia: croci e parentesi graffe o angolari", () => {
     assert.deepEqual(clean("Seven ✗"), ["Seven", null, true]);
     assert.deepEqual(clean("V per Vendetta"), ["V per Vendetta", null, null], "una lettera sola davanti non è una casella");
     assert.deepEqual(clean("❌ Seven"), ["Seven", null, null], "❌ è ambiguo: tolto ma non deciso");
+});
+
+// --- File di Letterboxd ---------------------------------------------------------------
+
+test("CSV: virgolette, virgole, a capo, BOM e virgolette alla Letterboxd", () => {
+    assert.deepEqual(parseCsv('\uFEFFa,b\n"x, y","z ""q"""\r\n"r\\"s",t\n\n'), [["a", "b"], ["x, y", 'z "q"'], ['r"s', "t"]]);
+    assert.deepEqual(parseCsv('a\n"due\nrighe",b'), [["a"], ["due\nrighe", "b"]]);
+});
+
+test("file: tipo dal nome", () => {
+    assert.equal(fileKind("watchlist.csv"), "tosee");
+    assert.equal(fileKind("letterboxd-fabio-2026/watched.csv"), "seen");
+    assert.equal(fileKind("diary.csv"), "seen");
+    assert.equal(fileKind("ratings.csv"), "seen");
+    assert.equal(fileKind("cineclub-da-vedere.csv"), "tosee");
+    assert.equal(fileKind("lists/preferiti.csv"), "unknown");
+});
+
+test("file: export di Letterboxd (watchlist e watched)", () => {
+    const wl = rowsFromCsv("watchlist.csv", 'Date,Name,Year,Letterboxd URI\n2024-01-02,Seven,1995,https://boxd.it/x\n2024-01-03,"Crouching Tiger, Hidden Dragon",2000,https://boxd.it/y\n2024-01-03,Seven,1995,https://boxd.it/x\n');
+    assert.equal(wl.kind, "tosee");
+    assert.deepEqual(wl.items.map((r) => [r.title, r.year, r.checked]), [["Seven", 1995, false], ["Crouching Tiger, Hidden Dragon", 2000, false]]);
+    assert.deepEqual(wl.items[0].queries, ["Seven"]);
+    const w = rowsFromCsv("watched.csv", "Date,Name,Year,Letterboxd URI\n2024-01-02,Heat,1995,u\n");
+    assert.deepEqual(w.items.map((r) => [r.title, r.year, r.checked]), [["Heat", 1995, true]]);
+});
+
+test("file: lista di Letterboxd con righe prima dell'intestazione", () => {
+    const text = 'Letterboxd list export v7\nDate,Name,Tags,URL,Description\n2024-01-01,Preferiti,,https://boxd.it/l,\n\nPosition,Name,Year,URL,Description\n1,Alien,1979,u,\n2,Her,2013,u,\n';
+    const r = rowsFromCsv("lists/preferiti.csv", text);
+    assert.equal(r.kind, "unknown");
+    assert.ok(r.items.some((i) => i.title === "Alien" && i.year === 1979));
+});
+
+test("file: il nostro export (tmdbID) torna indietro esatto; file senza titoli", () => {
+    const csv = letterboxdCsv([
+        { tmdbId: 807, title: "Seven", year: 1995 },
+        { tmdbId: null, title: 'Il "mio" film, bello', year: null }
+    ]);
+    assert.equal(csv, 'tmdbID,Title,Year\n807,Seven,1995\n,"Il \\"mio\\" film, bello",\n');
+    const back = rowsFromCsv("cineclub-visti.csv", csv);
+    assert.deepEqual(back.items.map((r) => [r.tmdbId, r.title, r.year, r.checked]), [[807, "Seven", 1995, true], [undefined, 'Il "mio" film, bello', null, true]]);
+    assert.equal(rowsFromCsv("x.csv", "a,b\n1,2\n").error, "no_header");
+});
+
+test("aggiornare senza togliere", () => {
+    assert.equal(mergeAction(null, true), "add");
+    assert.equal(mergeAction({ seen: false }, true), "toSeen");
+    assert.equal(mergeAction({ seen: true }, false), "keep", "un visto non torna da vedere");
+    assert.equal(mergeAction({ seen: false }, false), "keep");
 });

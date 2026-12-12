@@ -5,6 +5,34 @@ L'ultimo giro di lavoro è sul branch `notifiche`; più sotto ci sono i giri pre
 
 ---
 
+## Letterboxd: importa ed esporta
+
+### Cosa c'è di nuovo
+- **Importa da Letterboxd:** nell'Importa c'è **📄 Carica file**. Si carica lo ZIP che Letterboxd fa scaricare
+  (Settings → Data → Export your data) oppure i suoi file: `watchlist.csv` va nei **Da vedere**, `watched.csv` nei
+  **Visti**; le cartelle dei cancellati vengono ignorate. Vanno bene anche il file esportato da qui (con l'id TMDB,
+  abbinamento esatto) e altri CSV con titolo e anno (IMDb, liste di Letterboxd).
+- **Non si toglie niente, al massimo si aggiorna:** film nuovo -> aggiunto; già tra i da vedere ma visto su
+  Letterboxd -> passa nei Visti; già nei Visti -> resta com'è (un visto non torna mai da vedere); un titolo senza
+  copertina con lo stesso nome -> diventa il film con la copertina. Prima di salvare c'è la solita revisione, con
+  "Cambia", "Visto?" e "Tutti visti"; reimportare lo stesso file non cambia nulla.
+- **Esporta per Letterboxd** (⤒ Esporta nel Profilo): due file, `cineclub-da-vedere` e `cineclub-visti`, nel formato
+  di importazione di Letterboxd (tmdbID, Title, Year). Sul telefono si condividono ("Salva su File"), dal computer si
+  scaricano. Letterboxd mostra un riepilogo prima di salvare e aggiunge senza cancellare; nella finestra ci sono i
+  passaggi.
+
+### Cosa devi fare tu
+Niente: solo app.
+
+### Come l'abbiamo provata
+- **Logica:** 6 test nuovi (CSV con virgolette e a capo, tipo di file dal nome, export di Letterboxd, liste con righe
+  prima dell'intestazione, andata e ritorno del nostro file, "aggiornare senza togliere").
+- **App nel browser (run13):** ZIP vero di Letterboxd con watchlist, watched, cartella deleted e ratings; titolo libero
+  sostituito, da vedere -> visti, visti intatti, doppioni uniti, non trovati senza copertina; seconda importazione che
+  non cambia nulla; file senza titoli spiegato; esportazione scaricata; reimportazione del nostro file.
+
+---
+
 ## Importa: elenchi di ogni tipo e "Cambia" con la ricerca
 
 ### Cosa c'è di nuovo

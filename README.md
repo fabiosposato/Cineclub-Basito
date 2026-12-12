@@ -47,6 +47,9 @@ statico e gira su GitHub Pages: https://fabiosposato.github.io/Cineclub-Basito/
   spuntati nella checklist vanno nei **Visti**. Un film passa nei Visti da solo quando il club segna Visto la serata
   con quel film, oppure con **✓ L'ho visto**. Nel **Proponi film** i "da vedere" compaiono sotto la ricerca
   (**Dalla tua lista**). Sotto la lista ci sono username, email, notifiche, password ed Esci.
+- **Letterboxd.** In Importa, **📄 Carica file** accetta lo ZIP esportato da Letterboxd (watchlist -> Da vedere,
+  watched -> Visti) o altri CSV: non toglie mai niente, al massimo aggiorna (da vedere -> visti, titolo libero -> film
+  con copertina), sempre con la revisione prima di salvare. **⤒ Esporta** crea due file da importare su Letterboxd.
 - **Notifiche.** Dal profilo ognuno attiva le notifiche sui suoi dispositivi e sceglie quando riceverle: film
   proposto o cambiato, data della serata fissata o spostata, film segnato Visto. Arrivano a tutti i membri della
   stanza tranne chi ha fatto la modifica, e solo per modifiche vere (risalvare uguale non manda nulla). Su iPhone

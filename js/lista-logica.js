@@ -227,3 +227,125 @@ export function proposable(items, weeks) {
         ? !scheduled.has(it.tmdbId)
         : !scheduledTitles.has(normTitle(it.title))));
 }
+
+// --- File: CSV (Letterboxd, IMDb, il nostro) ---------------------------------------------
+
+export const FILE_IMPORT_MAX = LIST_MAX;      // da un file si possono importare tanti film (fino a riempire la lista)
+
+// CSV con virgolette, virgole e a capo dentro i campi (RFC 4180), anche con il BOM iniziale.
+export function parseCsv(text) {
+    const s = String(text || "").replace(/^\uFEFF/, "");
+    const rows = [];
+    let row = [];
+    let field = "";
+    let quoted = false;
+    for (let i = 0; i < s.length; i++) {
+        const ch = s[i];
+        if (quoted) {
+            if (ch === '"' && s[i + 1] === '"') { field += '"'; i++; }
+            else if (ch === "\\" && s[i + 1] === '"') { field += '"'; i++; }   // come scrive Letterboxd: \"
+            else if (ch === '"') quoted = false;
+            else field += ch;
+        } else if (ch === '"' && field === "") {
+            quoted = true;
+        } else if (ch === ",") {
+            row.push(field);
+            field = "";
+        } else if (ch === "\n" || ch === "\r") {
+            if (ch === "\r" && s[i + 1] === "\n") i++;
+            row.push(field);
+            rows.push(row);
+            row = [];
+            field = "";
+        } else {
+            field += ch;
+        }
+    }
+    if (field !== "" || row.length) {
+        row.push(field);
+        rows.push(row);
+    }
+    return rows.filter((r) => r.some((c) => c.trim() !== ""));
+}
+
+// Che cosa contiene un file, dal nome: visti (watched, diary, ratings, reviews) o da vedere (watchlist).
+export function fileKind(name) {
+    const n = String(name || "").toLowerCase().split("/").pop();
+    if (/watchlist|da[-_ ]?vedere|to[-_ ]?watch/.test(n)) return "tosee";
+    if (/watched|diary|ratings|reviews|visti|seen/.test(n)) return "seen";
+    return "unknown";
+}
+
+const COL = {
+    title: ["name", "title", "titolo", "film", "movie", "original title"],
+    year: ["year", "anno", "release year"],
+    tmdb: ["tmdbid", "tmdb id", "tmdb", "tmdb_id"]
+};
+const findCol = (header, names) => header.findIndex((h) => names.includes(h.trim().toLowerCase()));
+
+// Righe di un CSV -> elementi da importare come quelli del testo incollato (più tmdbId se c'è).
+// Cerca la riga d'intestazione (le liste di Letterboxd hanno qualche riga prima).
+export function rowsFromCsv(fileName, text, seenDefault = null) {
+    const rows = parseCsv(text);
+    // Prima l'intestazione con titolo e anno (o id TMDB); se manca, quella con il solo titolo.
+    let headerAt = rows.findIndex((r) => (findCol(r, COL.title) >= 0 && findCol(r, COL.year) >= 0) || findCol(r, COL.tmdb) >= 0);
+    if (headerAt < 0) headerAt = rows.findIndex((r) => findCol(r, COL.title) >= 0);
+    if (headerAt < 0) return { items: [], kind: fileKind(fileName), error: "no_header" };
+    const header = rows[headerAt];
+    const iTitle = findCol(header, COL.title);
+    const iYear = findCol(header, COL.year);
+    const iTmdb = findCol(header, COL.tmdb);
+    const kind = fileKind(fileName);
+    const seen = seenDefault ?? (kind === "seen");
+    const out = [];
+    const keys = new Set();
+    for (const r of rows.slice(headerAt + 1)) {
+        const rawTitle = iTitle >= 0 ? String(r[iTitle] || "").trim() : "";
+        const tmdbId = iTmdb >= 0 ? Number(String(r[iTmdb] || "").trim()) : NaN;
+        const y = iYear >= 0 ? Number(String(r[iYear] || "").trim()) : NaN;
+        const year = Number.isInteger(y) && plausibleYear(y) ? y : null;
+        const title = cleanQuotes(rawTitle).slice(0, TITLE_MAX);
+        const validTmdb = Number.isInteger(tmdbId) && tmdbId > 0 && tmdbId <= 2147483647;
+        if (!validTmdb && title.length < 1) continue;
+        const key = validTmdb ? `#${tmdbId}` : `${normTitle(title)}|${year || ""}`;
+        if (keys.has(key)) continue;
+        keys.add(key);
+        const item = {
+            line: `${title || `TMDB ${tmdbId}`}${year ? ` (${year})` : ""}`.slice(0, 200),
+            title: title || `TMDB ${tmdbId}`,
+            year,
+            checked: seen,
+            queries: title ? searchQueries(title) : []
+        };
+        if (validTmdb) item.tmdbId = tmdbId;
+        out.push(item);
+        if (out.length >= FILE_IMPORT_MAX) break;
+    }
+    return { items: out, kind };
+}
+
+// Lista -> CSV nel formato di importazione di Letterboxd (tmdbID per l'abbinamento esatto).
+// Regole di Letterboxd: UTF-8, campi con virgole tra virgolette, virgolette interne come \", massimo 1 MB.
+export function letterboxdCsv(items) {
+    const q = (v) => {
+        const s = String(v ?? "");
+        return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '\\"').replace(/[\r\n]+/g, " ")}"` : s;
+    };
+    const lines = ["tmdbID,Title,Year"];
+    (items || []).forEach((it) => {
+        const id = Number.isInteger(it.tmdbId) && it.tmdbId > 0 ? it.tmdbId : "";
+        const year = Number.isInteger(it.year) ? it.year : "";
+        lines.push([id, q(it.title), year].join(","));
+    });
+    return lines.join("\n") + "\n";
+}
+
+// Cosa fa l'importazione per un film già nella lista: niente si toglie, al massimo si aggiorna.
+//   "add"     film nuovo
+//   "toSeen"  era da vedere, ora risulta visto: passa nei Visti
+//   "keep"    già presente così (o già nei Visti): non cambia nulla
+export function mergeAction(existing, wantSeen) {
+    if (!existing) return "add";
+    if (wantSeen && !existing.seen) return "toSeen";
+    return "keep";
+}
