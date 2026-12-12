@@ -39,6 +39,7 @@ import { firebaseConfig, SUPER_ADMIN_EMAIL, LEGACY_ROOM_ID, EMULATORS } from "./
 import { initSerate, syncSerate, stopSerate, dateBlockHtml, answerOwnProposal, skipPopupFor, onRsvpModalClosed, serateActions } from "./serate.js";
 import { nextDateStatus } from "./serate-logica.js";
 import { initNotifiche, watchNotificationSettings, stopNotificationSettings, renderNotifyBox, changedKinds, notifyOthers, notificheActions } from "./notifiche.js";
+import { initLista, watchList, stopList, renderList, syncClubSeen, renderProposeStrip, onImportClosed, onItemModalClosed, listaActions } from "./lista.js";
 import { initConsigliami, renderConsigliami, renderSuggestBox, renderSavedSuggestions, clearSuggestResults, consigliamiActions } from "./consigliami.js";
 import { initTmdb, tmdbActions, setMovieField, readMovieField, movieFieldReady, weekMovieHtml, thumbHtml, api, stopTrailer } from "./tmdb.js";
 
@@ -137,6 +138,7 @@ function stopRoomListeners() {
 
 function stopAllListeners() {
     stopNotificationSettings();
+    stopList();
     stopSerate();
     Object.keys(unsub).forEach(stopListener);
     Object.keys(nameUnsubs).forEach((u) => {
@@ -656,6 +658,7 @@ onAuthStateChanged(auth, (user) => {
     subscribeMe();
     subscribeRooms();
     subscribeSavedSuggestions();
+    watchList();
     watchNotificationSettings();
     if (isSuperAdmin()) subscribeAllUsers();
 });
@@ -957,8 +960,7 @@ function renderApp() {
     $("header-room-caret").hidden = !many;
     $("header-room-btn").disabled = !many;
     document.title = r.clubName || "Cineclub";
-    $("header-user-name").textContent = myName();
-    $("header-role-icon").textContent = role.icon;
+    renderProfileHeader();
     $("superadmin-btn").hidden = !isSuperAdmin();
     $("admin-week-controls").hidden = !manage;
     $("calendar-subtitle").textContent = !isMember() && isSuperAdmin()
@@ -972,6 +974,7 @@ function renderApp() {
     renderVoting();
     renderLeaderboard();
     syncSerate();
+    syncClubSeen();
     if (state.activeTab === "consigliami") {
         renderConsigliami();
         renderSavedSuggestions();
@@ -1298,7 +1301,7 @@ function renderLeaderboard() {
 function switchTab(tab) {
     if (state.activeTab === "consigliami" && tab !== "consigliami") clearSuggestResults();
     state.activeTab = tab;
-    ["calendar", "voting", "leaderboard", "consigliami"].forEach((t) => {
+    ["calendar", "voting", "leaderboard", "consigliami", "io"].forEach((t) => {
         $(`view-${t}`).hidden = t !== tab;
         const btn = $(`nav-${t}`);
         if (t === tab) btn.setAttribute("aria-current", "page");
@@ -1308,6 +1311,10 @@ function switchTab(tab) {
         renderConsigliami();
         renderSuggestBox();
         renderSavedSuggestions();
+    }
+    if (tab === "io") {
+        showProfile();
+        renderList();
     }
     window.scrollTo({ top: 0, behavior: "smooth" });
 }
@@ -1324,6 +1331,8 @@ function closeModal(id) {
     $(id).hidden = true;
     if (id === "rsvp-modal") onRsvpModalClosed();
     if (id === "movie-modal") stopTrailer();
+    if (id === "import-modal") onImportClosed();
+    if (id === "list-item-modal") onItemModalClosed();
 }
 
 function confirmAction(title, description, label, onConfirm) {
@@ -1373,6 +1382,7 @@ function openEditWeek(weekId) {
     $("edit-week-confirm").checked = isYmd(week.eventDate) && week.dateStatus !== "proposta";
     $("edit-week-date-hint").hidden = manage;
     setMovieField(week);
+    renderProposeStrip();
     $("edit-week-notes").value = week.notes || "";
     document.querySelectorAll('input[name="week-status"]').forEach((r) => {
         r.checked = r.value === (week.status || "da_proporre");
@@ -1610,8 +1620,21 @@ async function markSeen(weekId) {
 
 // --- Profilo -----------------------------------------------------------------
 
-function openProfile() {
+// Nome, iniziale e ruolo in cima alla sezione Profilo.
+function renderProfileHeader() {
+    const name = myName() || "";
     const r = room();
+    $("io-name").textContent = name || "Il tuo profilo";
+    $("io-avatar").textContent = (name.trim()[0] || "?").toUpperCase();
+    $("io-role").textContent = isSuperAdmin()
+        ? "🛡️ Super admin"
+        : isSubadminOf(r) ? `👑 Subadmin di ${r.clubName || "questa stanza"}` : `👤 Membro di ${r?.clubName || "questa stanza"}`;
+}
+
+// Riempie i campi del profilo quando si apre la sezione (non a ogni aggiornamento: si perderebbe ciò che si scrive).
+function showProfile() {
+    const r = room();
+    renderProfileHeader();
     $("profile-name").value = myName();
     usernameWatchers.profile.reset();
     $("profile-email").textContent = state.user?.email || "";
@@ -1630,20 +1653,18 @@ function openProfile() {
     showError("email-error", "");
     showError("profile-error", "");
     renderNotifyBox();
-    openModal("profile-modal");
 }
 
 async function saveProfile() {
     const form = $("form-profile");
     const name = normalizeName($("profile-name").value);
     if (name === state.me?.name) {
-        closeModal("profile-modal");
+        showToast("Lo username è già questo");
         return;
     }
     setBusy(form, true, "Salvo...");
     try {
         await claimUsername(name);
-        closeModal("profile-modal");
         showToast("Username aggiornato");
     } catch (err) {
         showError("profile-error", claimErrorMessage(err));
@@ -1666,7 +1687,8 @@ async function changeEmail() {
     try {
         await reauthenticateWithCredential(state.user, EmailAuthProvider.credential(state.user.email, password));
         await verifyBeforeUpdateEmail(state.user, newEmail);
-        closeModal("profile-modal");
+        $("form-email").hidden = true;
+        $("email-password").value = "";
         showToast(`Ti ho mandato un link a ${newEmail}: aprilo per confermare, poi accedi con la nuova email.`);
     } catch (err) {
         showError("email-error", authErrorMessage(err));
@@ -2255,7 +2277,7 @@ const actions = {
     "logout": () => logout(),
     "switch-tab": (el) => switchTab(el.dataset.tab),
     "close-modal": (el) => closeModal(el.closest(".modal").id),
-    "open-profile": () => openProfile(),
+    "open-profile": () => switchTab("io"),
     "open-settings": () => openSettings(),
     "open-rooms": () => openRooms(),
     "select-room": (el) => switchRoom(el.dataset.room),
@@ -2312,7 +2334,8 @@ const actions = {
     ...tmdbActions,
     ...consigliamiActions,
     ...notificheActions,
-    ...serateActions
+    ...serateActions,
+    ...listaActions
 };
 
 document.addEventListener("click", (e) => {
@@ -2491,6 +2514,15 @@ initNotifiche({
     db,
     getUid: () => uid(),
     showToast: (text) => showToast(text)
+});
+initLista({
+    db,
+    getUid: () => uid(),
+    getWeeks: () => (room() ? state.weeks : []),
+    isActive: () => state.activeTab === "io",
+    showToast: (text) => showToast(text),
+    openModal,
+    closeModal
 });
 initConsigliami({
     getState: () => (room() && state.user

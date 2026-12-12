@@ -7,6 +7,7 @@ rules_version = '2';
 //   users/{uid}                         name (username), nameKey (username minuscolo)
 //   users/{uid}/savedSuggestions/{tmdbId}  consigli con descrizione salvati dall'utente (solo suoi)
 //   users/{uid}/notifications/settings     scelte sulle notifiche e token dei dispositivi (solo suoi)
+//   users/{uid}/watchlist/{tmdbId}      "La mia lista": film da vedere e visti (solo suoi)
 //   rooms/{roomId}/weeks/{weekId}/rsvp/{uid}  risposte "Ci sei?" alla data proposta
 //   usernames/{nameKey}                 uid: tiene gli username unici
 //   rooms/{roomId}                      clubName, members [uid in ordine di rotazione], admins [uid dei subadmin],
@@ -94,6 +95,28 @@ service cloud.firestore {
       }
       allow read, delete: if signedIn() && request.auth.uid == userId;
       allow create, update: if signedIn() && request.auth.uid == userId && validSaved(request.resource.data);
+    }
+
+    // "La mia lista": privata, la legge e la cambia solo il proprietario. L'id è l'id TMDB del film,
+    // oppure "t_" + titolo semplificato per i film non trovati su TMDB (tmdbId null, senza copertina).
+    // seenBy: 'club' (visto alla serata del club), 'me' (segnato a mano), '' (da vedere).
+    // manual: true quando la persona ha sistemato il film a mano (l'app non lo sposta più da sola).
+    match /users/{userId}/watchlist/{movieId} {
+      function validListItem(d) {
+        return d.keys().hasOnly(['tmdbId', 'title', 'year', 'posterPath', 'addedAt', 'seen', 'seenAt', 'seenBy', 'manual'])
+          && ((d.tmdbId is int && d.tmdbId > 0 && movieId == string(d.tmdbId))
+              || (d.tmdbId == null && movieId.matches('^t_[a-z0-9-]{1,72}$') && d.posterPath == ''))
+          && d.title is string && d.title.size() >= 1 && d.title.size() <= 200
+          && (d.get('year', null) == null || (d.get('year', null) is int && d.get('year', null) >= 1888 && d.get('year', null) <= 2100))
+          && d.posterPath is string && (d.posterPath == '' || d.posterPath.matches('^/[A-Za-z0-9_-]{5,60}[.](jpg|png)$'))
+          && d.addedAt is timestamp
+          && d.seen is bool
+          && (d.get('seenAt', null) == null || d.get('seenAt', null) is timestamp)
+          && d.get('seenBy', '') in ['', 'club', 'me']
+          && d.get('manual', false) is bool;
+      }
+      allow read, delete: if signedIn() && request.auth.uid == userId;
+      allow create, update: if signedIn() && request.auth.uid == userId && validListItem(request.resource.data);
     }
 
     // Notifiche: le scelte dell'utente e i token dei suoi dispositivi (massimo 10). Solo il proprietario.

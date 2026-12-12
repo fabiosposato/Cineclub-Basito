@@ -357,3 +357,27 @@ test("stanza chiusa: niente nuovi inviti", { skip }, async () => {
     await seed("rooms/r1", { clubName: "Amici", members: [MEMBER, ADMIN], admins: [ADMIN], joinsClosed: true });
     assert.equal(await create(ADMIN, "rooms/r1/invites", "nuovo", { createdBy: ADMIN, createdAt: TS, expiresAt: FUTURE, revoked: false, roomName: "Amici" }), DENIED);
 });
+
+// --- La mia lista ------------------------------------------------------------------
+
+const listItem = (extra = {}) => ({ tmdbId: 603, title: "Matrix", year: 1999, posterPath: "/matrixabcde.jpg", addedAt: TS, seen: false, seenAt: null, seenBy: "", manual: false, ...extra });
+
+test("lista: il proprietario aggiunge film TMDB e titoli liberi", { skip }, async () => {
+    assert.equal(await create(MEMBER, `users/${MEMBER}/watchlist`, "603", listItem()), OK);
+    assert.equal(await create(MEMBER, `users/${MEMBER}/watchlist`, "t_il-sorpasso", listItem({ tmdbId: null, title: "Il sorpasso", posterPath: "", year: null })), OK);
+});
+
+test("lista: niente liste altrui, id coerente, titoli liberi senza copertina", { skip }, async () => {
+    assert.equal(await create(ADMIN, `users/${MEMBER}/watchlist`, "603", listItem()), DENIED, "lista di un altro");
+    assert.equal(await create(MEMBER, `users/${MEMBER}/watchlist`, "604", listItem()), DENIED, "id diverso dal film");
+    assert.equal(await create(MEMBER, `users/${MEMBER}/watchlist`, "t_x", listItem({ tmdbId: null, posterPath: "/matrixabcde.jpg" })), DENIED, "titolo libero con copertina");
+    assert.equal(await create(MEMBER, `users/${MEMBER}/watchlist`, "T_X", listItem({ tmdbId: null, posterPath: "" })), DENIED, "chiave non valida");
+    assert.equal(await create(MEMBER, `users/${MEMBER}/watchlist`, "603", listItem({ seenBy: "altro" })), DENIED, "seenBy non valido");
+    assert.equal(await create(MEMBER, `users/${MEMBER}/watchlist`, "603", listItem({ extra: 1 })), DENIED, "campi in più");
+});
+
+test("lista: segnare visto e leggere solo la propria", { skip }, async () => {
+    await seed(`users/${MEMBER}/watchlist/603`, listItem());
+    assert.equal(await update(MEMBER, `users/${MEMBER}/watchlist/603`, { seen: true, seenAt: TS, seenBy: "club" }), OK);
+    assert.equal(await readDoc(ADMIN, `users/${MEMBER}/watchlist/603`), DENIED);
+});

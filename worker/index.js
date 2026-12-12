@@ -1377,7 +1377,7 @@ async function rsvp(user, request, env, ctx, cors) {
 // ---------------------------------------------------------------------------
 //
 // Dal sito non si può cancellare l'account di un'altra persona: lo fa qui l'account di servizio.
-// Toglie l'accesso (Firebase Authentication), lo username, i consigli salvati, le impostazioni delle
+// Toglie l'accesso (Firebase Authentication), lo username, i consigli salvati, la sua lista, le impostazioni delle
 // notifiche, il profilo e il posto in tutte le stanze. I voti e le serate passate restano nello storico
 // (al posto del nome si vedrà "Ex membro"). Si può ripetere senza danni.
 
@@ -1390,15 +1390,23 @@ function isSuperAdminUser(user, env) {
 
 async function fsListNames(env, token, collectionPath) {
     const base = fsBase(env.FIREBASE_PROJECT_ID);
-    const response = await fetch(`https://firestore.googleapis.com/v1/${base}/${collectionPath}?pageSize=300`, {
-        headers: { Authorization: `Bearer ${token}` }
-    });
-    if (!response.ok) {
-        console.error(`Firestore ha risposto ${response.status} all'elenco di ${collectionPath.split("/").pop()}`);
-        throw new HttpError(502, "upstream");
+    const out = [];
+    let pageToken = "";
+    for (let page = 0; page < 5; page++) {   // fino a 1500 documenti (la lista arriva al massimo a 1000)
+        const extra = pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : "";
+        const response = await fetch(`https://firestore.googleapis.com/v1/${base}/${collectionPath}?pageSize=300${extra}`, {
+            headers: { Authorization: `Bearer ${token}` }
+        });
+        if (!response.ok) {
+            console.error(`Firestore ha risposto ${response.status} all'elenco di ${collectionPath.split("/").pop()}`);
+            throw new HttpError(502, "upstream");
+        }
+        const data = await response.json();
+        (data.documents || []).forEach((d) => out.push({ path: d.name.slice(base.length + 1), data: fsFields(d.fields) }));
+        pageToken = data.nextPageToken || "";
+        if (!pageToken) break;
     }
-    const data = await response.json();
-    return (data.documents || []).map((d) => ({ path: d.name.slice(base.length + 1), data: fsFields(d.fields) }));
+    return out;
 }
 
 async function fsCommit(env, token, writes) {
@@ -1446,9 +1454,10 @@ async function deleteUser(user, request, env, cors) {
 
     const base = fsBase(env.FIREBASE_PROJECT_ID);
     const docName = (path) => `${base}/${path}`;
-    const [docs, saved, rooms] = await Promise.all([
+    const [docs, saved, watchlist, rooms] = await Promise.all([
         fsBatchGet(env, token, [`users/${target}`]),
         fsListNames(env, token, `users/${target}/savedSuggestions`),
+        fsListNames(env, token, `users/${target}/watchlist`),
         fsListNames(env, token, "rooms")
     ]);
     const nameKey = docs[`users/${target}`]?.nameKey;
@@ -1460,6 +1469,7 @@ async function deleteUser(user, request, env, cors) {
 
     const writes = [
         ...saved.map((d) => ({ delete: docName(d.path) })),
+        ...watchlist.map((d) => ({ delete: docName(d.path) })),
         { delete: docName(`users/${target}/notifications/settings`) },
         { delete: docName(`users/${target}`) }
     ];

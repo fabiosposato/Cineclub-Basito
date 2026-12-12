@@ -5,6 +5,42 @@ L'ultimo giro di lavoro è sul branch `notifiche`; più sotto ci sono i giri pre
 
 ---
 
+## Sezione Profilo e "La mia lista"
+
+### Cosa c'è di nuovo
+- **Profilo nel menu in basso** (quinta voce): il pulsante col nome in alto non c'è più. Dentro: **La mia lista** e,
+  sotto, username, email, notifiche, password ed Esci (le stesse di prima).
+- **La mia lista**, privata (la vede solo chi la fa), con le copertine come nel resto dell'app. Due schede:
+  **Da vedere** e **Visti**.
+  - Si aggiunge un film cercandolo, dalla scheda di un film (**＋ Aggiungi alla mia lista**) oppure importando.
+  - Se TMDB non lo trova, si aggiunge lo stesso **senza copertina** (riga ✏️ sotto i risultati).
+  - Passa nei **Visti** da solo quando il club segna Visto la serata con quel film (o, per i film senza TMDB, una
+    serata con lo stesso titolo scritto a mano). Si può anche segnare **✓ L'ho visto** e rimettere **↺ Da vedere**:
+    da lì in poi l'app non lo sposta più da sola.
+- **⤓ Importa:** si incolla un elenco, un titolo per riga (note del telefono, messaggi; vanno bene trattini, numeri,
+  caselle e l'anno, per esempio "Heat (1995)"). L'app cerca ogni titolo su TMDB e mostra copertina e anno; si può
+  cambiare il film scelto, togliere righe e segnare quelli già visti. Nelle checklist le righe spuntate (☑ ✅ ✓ [x])
+  vanno nei Visti. I titoli non trovati si aggiungono senza copertina. Fino a 150 titoli alla volta, 1000 nella lista.
+- **Proponi film dalla lista:** nel modulo della serata, sotto la ricerca, **Dalla tua lista** mostra i film da
+  vedere (non quelli già in calendario): un tocco e il film è scelto.
+
+### Cosa devi fare tu
+1. **Pubblicare le regole nuove** su Firebase (prima di unire): senza, la lista non si salva.
+2. Facoltativo: aggiornare il Worker su Cloudflare, così l'eliminazione di un account cancella anche la sua lista.
+
+### Come l'abbiamo provata
+- **Logica (11 test):** lettura del testo incollato (puntati, numerati, caselle, anni, "Blade Runner 2049" che resta
+  com'è, doppioni, una riga con più titoli, limiti), checklist spuntate, scelta del film giusto per anno e titolo,
+  chiavi dei titoli liberi, visti del club per id e per titolo, film proponibili.
+- **Regole:** 3 test nuovi in `test/regole.test.mjs` (lista solo propria, id coerente, titoli liberi senza copertina).
+- **Servizio:** l'eliminazione di un account toglie anche la lista.
+- **App nel browser (run12):** menu a cinque voci, profilo, visti del club automatici (anche per titolo), ricerca e
+  aggiunta, aggiunta senza copertina, scheda film (aggiungi, L'ho visto, da vedere, togli), riquadro dei titoli
+  liberi, importazione di una checklist con cambio film e titolo libero, proposta dalla lista (TMDB e titolo libero)
+  e salvataggio della serata. Le prove precedenti passano tutte.
+
+---
+
 ## Invito alle notifiche, risposte dopo la conferma, chi ha le notifiche
 
 ### Cosa c'è di nuovo

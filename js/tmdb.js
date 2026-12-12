@@ -455,6 +455,26 @@ function changeMovie() {
     if (searchEnabled() && query.length >= SEARCH_MIN_CHARS) runSearch(query);
 }
 
+// Scelta di un film da fuori (per esempio dalla propria lista), come se fosse un risultato della ricerca.
+export function pickMovie(result) {
+    if (!result || !validTmdbId(result.id) || !result.title) return;
+    showSearchField();
+    pick(result);
+}
+
+// Titolo libero scelto da fuori (un film della lista non trovato su TMDB): niente copertina né scheda.
+export function pickFreeTitle(title) {
+    const clean = String(title || "").trim().slice(0, 200);
+    if (!clean) return;
+    cancelPending();
+    closeList();
+    showSearchField();
+    search.selection = null;
+    search.details = null;
+    $("edit-week-movie").value = clean;
+    setStatus("Titolo libero dalla tua lista: senza copertina né scheda film.");
+}
+
 // Chiamata all'apertura del modale della settimana.
 export function setMovieField(week) {
     cancelPending();
@@ -537,7 +557,34 @@ export function weekMovieHtml(week) {
 // Scheda film (sola lettura, uguale per tutti)
 // ---------------------------------------------------------------------------
 
-const sheet = { base: null, token: 0 };
+const sheet = { base: null, token: 0, movie: null };
+
+// Altri moduli (la lista) possono aggiungere pulsanti alla scheda: una funzione movie -> HTML.
+let sheetExtra = null;
+export function setSheetExtra(fn) {
+    sheetExtra = typeof fn === "function" ? fn : null;
+}
+const sheetExtraHtml = () => {
+    if (!sheetExtra || !sheet.base) return "";
+    try { return sheetExtra({ tmdbId: sheet.base.tmdbId }) || ""; } catch (err) { console.error(err); return ""; }
+};
+// Ridisegna solo i pulsanti aggiunti (per esempio quando cambia la lista), se la scheda è aperta.
+export function refreshSheetExtra() {
+    const box = $("sheet-extra");
+    if (box) box.innerHTML = sheetExtraHtml();
+}
+// Il film della scheda aperta, con i dati migliori che ho (quelli scaricati, se ci sono).
+export function sheetMovie() {
+    const base = sheet.base;
+    if (!base) return null;
+    const m = sheet.movie || {};
+    return {
+        tmdbId: base.tmdbId,
+        title: m.title || base.title,
+        year: validYear(m.year) || base.releaseYear,
+        posterPath: cleanPosterPath(m.posterPath) || base.posterPath
+    };
+}
 
 export function openMovieSheet(base) {
     if (!validTmdbId(base?.tmdbId)) return;
@@ -582,6 +629,7 @@ async function loadSheet() {
 
 function renderSheet(movie, status) {
     const base = sheet.base;
+    sheet.movie = movie || null;
     const m = movie || {};
     const title = m.title || base.title;
     const year = validYear(m.year) || base.releaseYear;
@@ -632,6 +680,7 @@ function renderSheet(movie, status) {
                 ${m.director ? `<p class="text-xs text-zinc-300"><span class="text-zinc-500">Regia:</span> ${escapeHtml(m.director)}</p>` : ""}
             </div>
         </div>
+        <div id="sheet-extra" class="empty:hidden">${sheetExtraHtml()}</div>
         ${statusHtml}
         ${details}
         <p class="border-t border-zinc-800 pt-3 text-[10px] text-zinc-500">Dati e copertine da <a href="https://www.themoviedb.org/movie/${base.tmdbId}" target="_blank" rel="noopener" class="underline hover:text-zinc-300">TMDB</a>.</p>`;
