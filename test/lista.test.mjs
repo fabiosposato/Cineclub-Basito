@@ -207,3 +207,15 @@ test("importa: una checklist come la incolla il telefono", () => {
     ]);
     assert.ok(rows.every((r) => Array.isArray(r.queries) && r.queries.length >= 1));
 });
+
+test("pulizia: croci e parentesi graffe o angolari", () => {
+    assert.deepEqual(clean("✗ Seven"), ["Seven", null, true]);
+    assert.deepEqual(clean("✘Seven"), ["Seven", null, true]);
+    assert.deepEqual(clean("✖️ Seven"), ["Seven", null, true]);
+    assert.deepEqual(clean("{x} Seven"), ["Seven", null, true]);
+    assert.deepEqual(clean("<x> Seven"), ["Seven", null, true]);
+    assert.deepEqual(clean("{ } Seven"), ["Seven", null, false]);
+    assert.deepEqual(clean("Seven ✗"), ["Seven", null, true]);
+    assert.deepEqual(clean("V per Vendetta"), ["V per Vendetta", null, null], "una lettera sola davanti non è una casella");
+    assert.deepEqual(clean("❌ Seven"), ["Seven", null, null], "❌ è ambiguo: tolto ma non deciso");
+});

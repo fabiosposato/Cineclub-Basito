@@ -550,6 +550,7 @@ function renderImport() {
             + (seenCount ? ` ${seenCount} ${seenCount === 1 ? "andrà" : "andranno"} nei Visti.` : "");
     const add = $("import-add-btn");
     add.disabled = imp.running || !selected.length;
+    document.querySelectorAll("[data-action=import-all-seen]").forEach((b) => { b.disabled = imp.running; });
     add.textContent = selected.length ? `Aggiungi ${selected.length} film` : "Nessun film scelto";
 
     $("import-rows").innerHTML = rows.map((row, i) => {
@@ -765,6 +766,12 @@ export const listaActions = {
         }
     },
     "import-research": (el) => researchRow(Number(el.dataset.index)),
+    "import-all-seen": (el) => {
+        if (imp.running) return;
+        const value = el.dataset.value === "1";
+        imp.rows.forEach((row) => { if (row.state !== "wait") row.seen = value; });
+        renderImport();
+    },
     "import-seen": (el) => {
         const row = imp.rows[Number(el.dataset.index)];
         if (row) {

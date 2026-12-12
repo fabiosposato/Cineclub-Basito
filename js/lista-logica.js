@@ -14,15 +14,16 @@ const TITLE_MAX = 100;               // il servizio accetta ricerche fino a 100 
 // Poi preparo più ricerche, dalla più fedele alla più semplice (senza parentesi, solo la parte prima di " - ").
 
 const INVISIBLE = /[\u200B-\u200D\u2060\uFE0E\uFE0F\u00AD]/gu;
-// Casella tra parentesi con al massimo un carattere dentro: [ ], [x], [v], [✓], (x), ( ).
-const BOX_LEAD = /^[[(]\s*([^\])\s]?)\s*[\])]\s*/u;
-const BOX_ON = /^[xXvV✓✔√*+•●■]$/u;
-const SYMBOL_ON_LEAD = /^[☑☒✅✔✓√]+\s*/u;
+// Casella tra parentesi con al massimo un carattere dentro: [ ], [x], [v], [✓], (x), ( ), {x}, <x>.
+const BOX_LEAD = /^[[({<]\s*([^\]){}<>\s]?)\s*[\])}>]\s*/u;
+const BOX_ON = /^[xXvV✓✔√✗✘✖*+•●■]$/u;
+// Spunte e croci (nelle liste "spuntate" o "barrate" vogliono dire fatto, cioè visto).
+const SYMBOL_ON_LEAD = /^[☑☒✅✔✓√✗✘✖]+\s*/u;
 const SYMBOL_OFF_LEAD = /^[☐◻◽⬜🔲□❏❐❑❒]+\s*/u;
 const BULLET_LEAD = /^(?:[-*+•·‣⁃–—>◦○●■▪▫►▶→⇒~#|]+|\d{1,3}[.)](?!\d)|\d{1,3}\s+[-–—]\s+)\s*/u;
 const EMOJI_LEAD = /^(?:\p{Extended_Pictographic}|\p{Emoji_Modifier}|\u20E3)+\s*/u;
-const SYMBOL_ON_TRAIL = /\s*(?:[☑☒✅✔✓√]+|[[(]\s*[xXvV✓✔]\s*[\])])\s*$/u;
-const SYMBOL_OFF_TRAIL = /\s*(?:[☐◻◽⬜🔲□]+|[[(]\s*[\])])\s*$/u;
+const SYMBOL_ON_TRAIL = /\s*(?:[☑☒✅✔✓√✗✘✖]+|[[({<]\s*[xXvV✓✔✗✘]\s*[\])}>])\s*$/u;
+const SYMBOL_OFF_TRAIL = /\s*(?:[☐◻◽⬜🔲□]+|[[({<]\s*[\])}>])\s*$/u;
 const WORD_ON_TRAIL = /\s*(?:[[(]\s*(?:visto|vista|visti|viste|gi[aà] visto|seen|watched|fatto|done|ok)\s*[\])]|[-–—:,|]\s*(?:visto|vista|visti|viste|gi[aà] visto|seen|watched|fatto|done))\s*$/iu;
 const WORD_OFF_TRAIL = /\s*(?:[[(]\s*(?:da vedere|to watch|todo|to do)\s*[\])]|[-–—:,|]\s*(?:da vedere|to watch|todo))\s*$/iu;
 const RATING_TRAIL = /\s*(?:[★☆⭐✩✪]+(?:\s*[½])?|\d{1,2}(?:[.,]\d)?\s*\/\s*(?:10|5)|\d(?:[.,]5)?\s*stelle)\s*$/iu;

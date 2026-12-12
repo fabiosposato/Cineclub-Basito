@@ -484,7 +484,7 @@
                 <button type="button" data-action="close-modal" class="modal-close" aria-label="Chiudi">✕</button>
             </div>
             <div id="import-step-text" class="space-y-3">
-                <p class="text-xs leading-relaxed text-zinc-300">Apri la nota con i tuoi film, copia tutto e incollalo qui: un titolo per riga. Vanno bene anche elenchi puntati o numerati e l'anno, per esempio <span class="text-zinc-100">Heat (1995)</span>.</p>
+                <p class="text-xs leading-relaxed text-zinc-300">Apri la nota con i tuoi film, copia tutto e incollalo qui: un titolo per riga. Vanno bene anche elenchi puntati o numerati, checklist e l'anno, per esempio <span class="text-zinc-100">Heat (1995)</span>. I film spuntati (<span class="text-zinc-100">[v]</span>, <span class="text-zinc-100">[x]</span>, ☑, ✅...) vanno nei Visti.</p>
                 <label for="import-text" class="sr-only">Titoli da importare</label>
                 <textarea id="import-text" rows="9" maxlength="20000" class="input resize-none font-sans" placeholder="Heat (1995)&#10;Parasite&#10;- Il sorpasso&#10;1. Dune"></textarea>
                 <div class="flex items-center justify-between gap-2">
@@ -495,6 +495,12 @@
             </div>
             <div id="import-step-review" hidden class="space-y-3">
                 <p id="import-progress" aria-live="polite" class="text-xs text-zinc-300"></p>
+                <div id="import-bulk" class="flex flex-wrap items-center gap-1.5">
+                    <span class="text-[11px] text-zinc-500">Già visti:</span>
+                    <button type="button" data-action="import-all-seen" data-value="1" class="rounded-lg border border-zinc-700 px-2 py-1 text-[11px] font-semibold text-emerald-400 transition hover:bg-zinc-800 disabled:opacity-40">✓ Tutti visti</button>
+                    <button type="button" data-action="import-all-seen" data-value="0" class="rounded-lg border border-zinc-700 px-2 py-1 text-[11px] font-semibold text-zinc-300 transition hover:bg-zinc-800 disabled:opacity-40">Nessuno visto</button>
+                    <span class="w-full text-[10px] leading-snug text-zinc-500">Se nel testo si vedevano spunte o caselle ([v], [x], ☑, ✅...) le ho già usate. Copiando una checklist le spunte a volte spariscono: allora segnale qui o riga per riga.</span>
+                </div>
                 <ul id="import-rows" class="max-h-[55vh] divide-y divide-zinc-800 overflow-y-auto rounded-xl border border-zinc-800"></ul>
                 <div class="grid grid-cols-[auto_1fr] gap-2">
                     <button type="button" data-action="import-back" class="btn-secondary py-2.5">← Testo</button>
