@@ -2064,11 +2064,11 @@ function renderSuperAdmin() {
             <div class="space-y-2.5 rounded-2xl border ${r.id === state.roomId ? "border-amber-500/50" : "border-zinc-800"} bg-zinc-950/50 p-3.5">
                 <div class="flex items-start justify-between gap-2">
                     <div class="min-w-0">
-                        <h5 class="truncate text-sm font-bold text-white">${escapeHtml(r.clubName || "Stanza")}</h5>
+                        <h5 class="truncate text-sm font-bold text-white">${escapeHtml(r.clubName || "Stanza")}${roomClosed(r) ? ` <span class="ml-1 inline-block rounded-md border border-zinc-700 bg-zinc-800 px-1.5 py-0.5 align-middle text-[10px] font-semibold text-zinc-300" title="Nessuno può entrare con i link">🔒 Chiusa</span>` : ""}</h5>
                         <p class="text-[11px] text-zinc-400">${r.members.length} ${r.members.length === 1 ? "membro" : "membri"}${isMemberOf(r) ? " · partecipi anche tu" : ""}</p>
                     </div>
                     <div class="flex shrink-0 gap-1.5">
-                        <button type="button" data-action="select-room" data-room="${escapeHtml(r.id)}" class="btn-secondary py-1.5">${r.id === state.roomId ? "Aperta" : "Apri"}</button>
+                        <button type="button" data-action="select-room" data-room="${escapeHtml(r.id)}" class="btn-secondary py-1.5">${r.id === state.roomId ? "Ci sei dentro" : "Entra"}</button>
                         <button type="button" data-action="delete-room" data-room="${escapeHtml(r.id)}" title="Elimina stanza" aria-label="Elimina stanza" class="rounded-xl border border-zinc-700 bg-zinc-800 px-2.5 text-xs text-zinc-400 transition hover:bg-rose-950/80 hover:text-rose-400">🗑</button>
                     </div>
                 </div>
