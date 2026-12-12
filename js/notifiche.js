@@ -13,9 +13,12 @@ const KINDS = ["film", "date", "seen"];
 const DEFAULTS = { film: true, date: true, seen: false };
 const MAX_TOKENS = 10;
 const LOCAL_TOKEN = "cineclub_push_token";
+const BANNER_UNTIL = "cineclub_notify_banner_until";   // fino a quando non mostrare l'invito (dopo la X)
+const BANNER_SNOOZE_MS = 30 * 24 * 60 * 60 * 1000;
 
 let ctx = { app: null, db: null, getUid: () => null, showToast: () => {} };
 let settings = null;          // dati del documento, o null se non esiste
+let settingsLoaded = false;   // true dopo la prima lettura (per non mostrare l'invito prima di sapere)
 let unsubSettings = null;
 let busy = false;
 
@@ -40,6 +43,7 @@ export function watchNotificationSettings() {
     if (!ctx.getUid()) return;
     unsubSettings = onSnapshot(settingsRef(), (snap) => {
         settings = snap.exists() ? snap.data() : null;
+        settingsLoaded = true;
         renderNotifyBox();
     }, () => { /* senza permesso o offline: il riquadro resta com'è */ });
 }
@@ -48,6 +52,9 @@ export function stopNotificationSettings() {
     if (unsubSettings) unsubSettings();
     unsubSettings = null;
     settings = null;
+    settingsLoaded = false;
+    const banner = $("notify-banner");
+    if (banner) banner.hidden = true;
 }
 
 const prefOf = (kind) => (typeof settings?.[kind] === "boolean" ? settings[kind] : DEFAULTS[kind]);
@@ -66,7 +73,7 @@ function enabledHere() {
 async function supportStatus() {
     if (!VAPID_KEY || !searchEnabled()) return { ok: false, text: "Le notifiche non sono ancora attive." };
     if (isIos() && !isStandalone()) {
-        return { ok: false, text: "Su iPhone le notifiche funzionano solo dall'app installata: tocca Condividi → Aggiungi alla schermata Home, poi apri il Cineclub da lì." };
+        return { ok: false, installFirst: true, text: "Su iPhone le notifiche funzionano solo dall'app installata: tocca Condividi → Aggiungi alla schermata Home, poi apri il Cineclub da lì." };
     }
     let supported = false;
     try { supported = "serviceWorker" in navigator && typeof Notification !== "undefined" && await (await fcm()).isSupported(); } catch { supported = false; }
@@ -77,7 +84,35 @@ async function supportStatus() {
     return { ok: true, text: "" };
 }
 
+// --- Invito ad attivarle, in cima all'app ---
+// Compare a chi non le ha attive su questo dispositivo; con la X sparisce per 30 giorni.
+// Non compare se il browser non le supporta o se sono state bloccate (lì un tasto non servirebbe).
+
+const bannerSnoozed = () => {
+    try { return Number(localStorage.getItem(BANNER_UNTIL) || 0) > Date.now(); } catch { return false; }
+};
+
+async function renderBanner(support) {
+    const banner = $("notify-banner");
+    if (!banner) return;
+    const show = settingsLoaded && !!ctx.getUid() && !bannerSnoozed() && !enabledHere() && !busy
+        && (support.ok || support.installFirst);
+    banner.hidden = !show;
+    if (!show) return;
+    $("notify-banner-text").textContent = support.installFirst
+        ? "Su iPhone funzionano dall'app installata: tocca Condividi → Aggiungi alla schermata Home, apri il Cineclub da lì e attivale."
+        : "Così sai subito quando c'è un film proposto o una serata da confermare.";
+    $("notify-banner-btn").hidden = !support.ok;
+}
+
+function closeBanner() {
+    try { localStorage.setItem(BANNER_UNTIL, String(Date.now() + BANNER_SNOOZE_MS)); } catch { /* niente */ }
+    $("notify-banner").hidden = true;
+}
+
 export async function renderNotifyBox() {
+    const support = await supportStatus();
+    renderBanner(support);
     const status = $("notify-status");
     const button = $("notify-toggle");
     if (!status || !button) return;
@@ -85,7 +120,6 @@ export async function renderNotifyBox() {
         const box = document.querySelector(`[data-notify="${k}"]`);
         if (box) box.checked = prefOf(k);
     });
-    const support = await supportStatus();
     if (busy) return;
     if (!support.ok) {
         status.textContent = support.text;
@@ -148,20 +182,25 @@ async function disable() {
     ctx.showToast("Notifiche spente su questo dispositivo.");
 }
 
-async function toggle() {
+async function toggle(fromBanner = false) {
     if (busy) return;
     busy = true;
     const button = $("notify-toggle");
     button.disabled = true;
     button.textContent = "Un momento...";
+    const bannerButton = $("notify-banner-btn");
+    if (fromBanner && bannerButton) bannerButton.disabled = true;
     try {
-        if (enabledHere()) await disable();
+        if (fromBanner) {
+            if (!enabledHere()) await enable();
+        } else if (enabledHere()) await disable();
         else await enable();
     } catch (err) {
         console.error(err);
         ctx.showToast("Non sono riuscito ad attivare le notifiche. Riprova tra poco.");
     } finally {
         busy = false;
+        if (bannerButton) bannerButton.disabled = false;
         renderNotifyBox();
     }
 }
@@ -184,5 +223,7 @@ export function notifyOthers(roomId, weekId, kinds) {
 }
 
 export const notificheActions = {
-    "notify-toggle": () => toggle()
+    "notify-toggle": () => toggle(),
+    "notify-banner-enable": () => toggle(true),
+    "notify-banner-close": () => closeBanner()
 };

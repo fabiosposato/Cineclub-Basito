@@ -116,6 +116,14 @@ export function dateBlockHtml(week, calendarButton) {
 
     if (state === "confermata") {
         const t = tally(week, list, st.members);
+        // Anche a data confermata si può cambiare risposta, fino al giorno della serata.
+        // Solo per le date confermate davvero: le serate di prima delle conferme restano come prima.
+        const canAnswer = st.member && week.dateStatus === "confermata" && week.eventDate >= (st.today || "");
+        const mine = canAnswer ? myAnswer(week, list, st.uid) : null;
+        const groups = [["✅ Ci sono", t.si], ["❌ No", t.no], ["🤔 Forse", t.forse]].filter(([, l]) => l.length);
+        const summary = canAnswer
+            ? groups.map(([label, l]) => `${label}: ${namesOf(l)}`).join(" · ")
+            : (t.si.length ? `Ci sono: ${namesOf(t.si)}` : "");
         return `
             <div class="space-y-1 rounded-xl border border-zinc-800 bg-zinc-800/60 py-1.5 pl-3 pr-1.5 text-xs text-zinc-200">
                 <div class="flex items-center justify-between gap-2">
@@ -123,7 +131,16 @@ export function dateBlockHtml(week, calendarButton) {
                         ${week.dateStatus === "confermata" ? `<span class="rounded-full border border-emerald-500/30 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">✅ Confermata</span>` : ""}</span>
                     ${calendarButton}
                 </div>
-                ${t.si.length ? `<p class="pr-2 text-[11px] text-zinc-400">Ci sono: ${namesOf(t.si)}</p>` : ""}
+                ${canAnswer ? `
+                <div class="flex items-center gap-1.5 pr-1" role="group" aria-label="Ci sei?">
+                    <span class="shrink-0 text-[11px] text-zinc-400">Ci sei?</span>
+                    ${["si", "no", "forse"].map((a) => `
+                    <button type="button" data-action="rsvp-answer" data-week="${escapeHtml(week.id)}" data-answer="${a}" aria-pressed="${mine === a}"
+                        class="min-h-7 flex-1 rounded-lg border px-1 text-[11px] font-semibold transition ${mine === a
+                            ? "border-amber-500 bg-amber-500 text-zinc-950"
+                            : "border-zinc-700 bg-zinc-800/80 text-zinc-200 hover:bg-zinc-700"}">${LABELS[a]}</button>`).join("")}
+                </div>` : ""}
+                ${summary ? `<p class="pr-2 text-[11px] text-zinc-400">${summary}</p>` : ""}
             </div>`;
     }
 
@@ -177,7 +194,10 @@ async function writeAnswer(week, answer) {
 async function answer(weekId, value) {
     const st = ctx.getState();
     const week = st?.weeks.find((w) => w.id === weekId);
-    if (!week || dateState(week) !== "proposta" || !st.member) return;
+    if (!week || !st.member) return;
+    const open = dateState(week) === "proposta"
+        || (week.dateStatus === "confermata" && week.eventDate >= (st.today || ""));
+    if (!open) return;
     try {
         await writeAnswer(week, value);
         ctx.showToast(value === "si" ? "Ci sei! ✅" : value === "no" ? "Risposta salvata: non ci sei" : "Risposta salvata: forse");

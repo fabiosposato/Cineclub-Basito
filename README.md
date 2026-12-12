@@ -130,6 +130,11 @@ forma `#invito=STANZA.CODICE`.
   serate passate restano come "Ex membro". Lo fa il servizio Cloudflare con l'account di servizio. Se la persona si
   registra di nuovo con la stessa email è un account nuovo: per tenerla fuori, stanza chiusa.
 
+### Chi ha le notifiche (solo super admin)
+Nel pannello 🛡️, sotto ogni utente: quanti dispositivi hanno le notifiche attive e quali ha scelto, oppure
+"🔕 spente". "Attive" vuol dire accese su quel dispositivo: se poi la persona le blocca dal telefono, il servizio
+toglie quel dispositivo al primo invio che non va a buon fine.
+
 ### Promemoria (solo super admin)
 Sulla card di una serata non ancora vista c'è **🔔 Avvisa**: rimanda la notifica con lo stato attuale (film, data,
 "Ci sei?") ai membri, secondo le scelte di ciascuno. Se la data è da confermare va solo a chi non ha ancora risposto.

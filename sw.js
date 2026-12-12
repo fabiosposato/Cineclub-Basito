@@ -1,7 +1,7 @@
 // Service worker: tiene in cache l'interfaccia così l'app si apre subito e resta installabile.
 // I dati non passano da qui: li sincronizza Firestore con la sua cache offline.
 // Quando cambi i file dell'app, aumenta VERSION per far scaricare la versione nuova a tutti.
-const VERSION = "cineclub-v12";
+const VERSION = "cineclub-v13";
 // Copertine dei film: cache a parte, che sopravvive agli aggiornamenti dell'app.
 const POSTER_CACHE = "cineclub-copertine";
 const POSTER_HOST = "image.tmdb.org";
