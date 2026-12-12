@@ -27,6 +27,7 @@
 //   POST /rsvp           dopo una risposta "ci sono?" (dall'app o dai pulsanti della notifica): conferma
 //                        la data quando i sì arrivano ad almeno metà dei membri
 //   POST /admin/remind   solo super admin: rimanda la notifica di una serata (sollecito)
+//   POST /admin/notify-status  solo super admin: chi ha attivato le notifiche (solo conteggi e scelte)
 //   POST /admin/delete-user  solo super admin: elimina davvero un account (accesso, username, dati personali)
 //
 // Ogni richiesta (tranne GET /) porta "Authorization: Bearer <ID token Firebase>".
@@ -86,9 +87,10 @@ async function handleRequest(request, env, ctx) {
         const isRsvp = path === "/rsvp";
         const isDeleteUser = path === "/admin/delete-user";
         const isRemind = path === "/admin/remind";
+        const isNotifyStatus = path === "/admin/notify-status";
         const movieMatch = path.match(/^\/movie\/([^/]+)$/);
-        if (!isSearch && !isRecs && !isSuggest && !isNotify && !isRsvp && !isDeleteUser && !isRemind && !movieMatch) return json({ error: "not_found" }, 404, cors);
-        if (request.method !== (isSuggest || isNotify || isRsvp || isDeleteUser || isRemind ? "POST" : "GET")) return json({ error: "method_not_allowed" }, 405, cors);
+        if (!isSearch && !isRecs && !isSuggest && !isNotify && !isRsvp && !isDeleteUser && !isRemind && !isNotifyStatus && !movieMatch) return json({ error: "not_found" }, 404, cors);
+        if (request.method !== (isSuggest || isNotify || isRsvp || isDeleteUser || isRemind || isNotifyStatus ? "POST" : "GET")) return json({ error: "method_not_allowed" }, 405, cors);
 
         // I pulsanti della notifica non hanno l'accesso Firebase: portano una chiave firmata dal Worker.
         if (isRsvp && !request.headers.get("Authorization")) return await rsvp(null, request, env, ctx, cors);
@@ -103,6 +105,7 @@ async function handleRequest(request, env, ctx) {
         if (isRsvp) return await rsvp(user, request, env, ctx, cors);
         if (isDeleteUser) return await deleteUser(user, request, env, cors);
         if (isRemind) return await remind(user, request, env, ctx, cors);
+        if (isNotifyStatus) return await notifyStatus(user, request, env, cors);
         return await movieDetails(movieMatch[1], request, env, ctx, cors);
     } catch (err) {
         if (err instanceof HttpError) return json({ error: err.code, ...err.extra }, err.status, cors);
@@ -1159,6 +1162,42 @@ async function notify(user, request, env, ctx, cors) {
         apiBase: new URL(request.url).origin
     });
     return json({ sent }, 200, cors);
+}
+
+// --- Chi ha attivato le notifiche (super admin) ---
+// Restituisce per ogni utente solo quanti dispositivi ha e quali notifiche ha scelto: mai i token.
+
+const NOTIFY_STATUS_MAX = 200;
+
+async function notifyStatus(user, request, env, cors) {
+    if (!isSuperAdminUser(user, env)) return json({ error: "forbidden" }, 403, cors);
+    if (!env.FIREBASE_SERVICE_ACCOUNT) {
+        console.error("Manca FIREBASE_SERVICE_ACCOUNT: le notifiche non sono configurate");
+        throw new HttpError(502, "upstream");
+    }
+    let body;
+    try {
+        body = await request.json();
+    } catch {
+        throw new HttpError(400, "bad_request");
+    }
+    const uids = Array.isArray(body?.uids) ? [...new Set(body.uids)] : null;
+    if (!uids || uids.length > NOTIFY_STATUS_MAX || uids.some((u) => typeof u !== "string" || !SAFE_ID.test(u))) {
+        throw new HttpError(400, "bad_request");
+    }
+    const status = {};
+    if (!uids.length) return json({ status }, 200, cors);
+    const token = await googleAccessToken(env);
+    const paths = uids.map((u) => `users/${u}/notifications/settings`);
+    const docs = {};
+    for (let i = 0; i < paths.length; i += 100) Object.assign(docs, await fsBatchGet(env, token, paths.slice(i, i + 100)));
+    for (const u of uids) {
+        const d = docs[`users/${u}/notifications/settings`];
+        const tokens = Array.isArray(d?.tokens) ? d.tokens.filter((t) => typeof t === "string" && t) : [];
+        const pref = (k) => (typeof d?.[k] === "boolean" ? d[k] : NOTIFY_DEFAULTS[k]);
+        status[u] = { devices: tokens.length, film: pref("film"), date: pref("date"), seen: pref("seen") };
+    }
+    return json({ status }, 200, cors);
 }
 
 // --- Sollecito manuale del super admin ---

@@ -1155,3 +1155,30 @@ test("/admin/remind: serata già vista o vuota -> niente", async () => {
     assert.deepEqual(res.body, { sent: 0, reason: "nothing" });
     assert.equal(pushes.length, 0);
 });
+
+// --- POST /admin/notify-status ----------------------------------------------------
+
+test("/admin/notify-status: solo super admin; conteggi e scelte, mai i token", async () => {
+    setupNotify();
+    const e = notifyEnv();
+    const no = await post("/admin/notify-status", { uids: ["marco"] }, { token: await signToken(), e });
+    assert.equal(no.status, 403);
+    const res = await post("/admin/notify-status", { uids: ["marco", "giulia", "luca"] }, { token: await signToken(claims(SUPER)), e });
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.body.status, {
+        marco: { devices: 2, film: true, date: true, seen: false },
+        giulia: { devices: 1, film: false, date: true, seen: true },
+        luca: { devices: 0, film: true, date: true, seen: false }
+    });
+    assert.ok(!JSON.stringify(res.body).includes("tok-"), "nessun token nella risposta");
+});
+
+test("/admin/notify-status: richieste non valide", async () => {
+    setupNotify();
+    const token = await signToken(claims(SUPER));
+    const e = notifyEnv();
+    assert.equal((await post("/admin/notify-status", { uids: "marco" }, { token, e })).status, 400);
+    assert.equal((await post("/admin/notify-status", { uids: ["../x"] }, { token, e })).status, 400);
+    assert.equal((await post("/admin/notify-status", { uids: Array.from({ length: 201 }, (_, i) => `u${i}`) }, { token, e })).status, 400);
+    assert.deepEqual((await post("/admin/notify-status", { uids: [] }, { token, e })).body, { status: {} });
+});

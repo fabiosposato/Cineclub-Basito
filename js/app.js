@@ -102,6 +102,7 @@ function emptyState() {
         ratings: [],
         invites: [],
         allUsers: [],           // solo super admin
+        notifyStatus: null,     // solo super admin: uid -> { devices, film, date, seen } dal servizio (null = non ancora letto)
         savedSuggestions: [],   // consigli con descrizione salvati (users/{uid}/savedSuggestions)
         loaded: { weeks: false, ratings: false },
         fromCache: false,
@@ -2023,6 +2024,31 @@ function openSuperAdmin() {
     showError("create-room-error", "");
     renderSuperAdmin();
     openModal("superadmin-modal");
+    loadNotifyStatus();
+}
+
+// Chi ha attivato le notifiche: lo chiede al servizio, che risponde solo con conteggi e scelte.
+async function loadNotifyStatus() {
+    const uids = state.allUsers.map((u) => u.uid).filter(Boolean).slice(0, 200);
+    if (!isSuperAdmin() || !uids.length) return;
+    try {
+        const res = await api("/admin/notify-status", { body: { uids } });
+        state.notifyStatus = res && typeof res.status === "object" ? res.status : {};
+    } catch (err) {
+        console.warn("Stato delle notifiche non disponibile", err?.code || err);
+        state.notifyStatus = { __error: true };
+    }
+    if (!$("superadmin-modal").hidden) renderSuperAdmin();
+}
+
+function notifyBadge(u) {
+    const all = state.notifyStatus;
+    if (!all) return `<span class="text-zinc-600">🔔 …</span>`;
+    if (all.__error) return "";
+    const s = all[u];
+    if (!s || !(s.devices > 0)) return `<span class="text-zinc-500">🔕 spente</span>`;
+    const kinds = [s.film && "film", s.date && "date", s.seen && "visti"].filter(Boolean);
+    return `<span class="text-emerald-400">🔔 ${s.devices} ${s.devices === 1 ? "dispositivo" : "dispositivi"}${kinds.length ? ` · ${kinds.join(", ")}` : " · nessuna scelta"}</span>`;
 }
 
 function renderSuperAdmin() {
@@ -2063,6 +2089,7 @@ function renderSuperAdmin() {
                 <div class="min-w-0">
                     <div class="truncate text-sm font-semibold text-zinc-100">${escapeHtml(u.name)}${u.uid === uid() ? " (tu)" : ""}</div>
                     <div class="truncate text-[11px] text-zinc-500">${where.length ? escapeHtml(where.join(", ")) : "In nessuna stanza"}</div>
+                    <div class="truncate text-[11px]">${notifyBadge(u.uid)}</div>
                 </div>
                 <div class="flex shrink-0 gap-1.5">
                     <button type="button" data-action="rename-user" data-uid="${escapeHtml(u.uid)}" class="btn-secondary py-1.5">✎ Username</button>

@@ -5,6 +5,31 @@ L'ultimo giro di lavoro è sul branch `notifiche`; più sotto ci sono i giri pre
 
 ---
 
+## Invito alle notifiche, risposte dopo la conferma, chi ha le notifiche
+
+### Cosa c'è di nuovo
+- **Invito ad attivare le notifiche:** in cima all'app, per chi non le ha attive su quel dispositivo, con il tasto
+  **Attiva** (chiede subito il permesso del telefono). Con la ✕ sparisce per 30 giorni su quel dispositivo. Su iPhone
+  senza app installata spiega come aggiungerla alla schermata Home. Non compare se il browser non le supporta o se
+  sono state bloccate. Chi le attiva riceve film e date; "visto" resta spento.
+- **Risposte dopo la conferma:** a data confermata restano i tasti Ci sono / No / Forse (fino al giorno della serata)
+  con il riepilogo di chi c'è. Cambiare risposta non toglie la conferma. Le serate di prima delle conferme restano
+  come prima.
+- **Chi ha le notifiche (super admin):** nel pannello 🛡️, sotto ogni utente, "🔔 2 dispositivi · film, date" oppure
+  "🔕 spente". Il servizio manda solo conteggi e scelte, mai i codici dei dispositivi.
+
+### Cosa devi fare tu
+Aggiornare il Worker su Cloudflare (serve solo per il riepilogo nel pannello 🛡️). Niente regole.
+
+### Come l'abbiamo provata
+- **Servizio:** 2 test nuovi su `/admin/notify-status` (solo super admin, niente token nella risposta, richieste non
+  valide).
+- **App nel browser (run10):** invito, ✕ per 30 giorni, ricomparsa dopo, Attiva dall'invito, invito che sparisce;
+  risposte su data confermata salvate e modificabili senza perdere la conferma, niente tasti per serate passate;
+  riepilogo notifiche nel pannello 🛡️.
+
+---
+
 ## Trailer nella scheda film
 
 ### Cosa c'è di nuovo

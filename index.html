@@ -171,6 +171,17 @@
 
         <main class="mx-auto w-full max-w-2xl flex-1 px-4 pb-32 pt-4">
 
+            <!-- INVITO AD ATTIVARE LE NOTIFICHE (con la X sparisce per 30 giorni) -->
+            <div id="notify-banner" hidden class="mb-4 flex items-start gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-3">
+                <span class="pt-0.5 text-xl leading-none" aria-hidden="true">🔔</span>
+                <div class="min-w-0 flex-1">
+                    <p class="text-sm font-semibold text-zinc-100">Attiva le notifiche</p>
+                    <p id="notify-banner-text" class="mt-0.5 text-xs leading-snug text-zinc-300"></p>
+                    <button type="button" id="notify-banner-btn" data-action="notify-banner-enable" class="btn-primary mt-2 px-3 py-1.5 text-xs disabled:opacity-50">Attiva</button>
+                </div>
+                <button type="button" data-action="notify-banner-close" aria-label="Non ora" title="Non ora" class="-mr-1 -mt-1 shrink-0 rounded-lg p-1.5 text-zinc-400 transition hover:text-zinc-100">✕</button>
+            </div>
+
             <!-- CALENDARIO -->
             <section id="view-calendar" class="space-y-4">
                 <div class="flex flex-wrap items-end justify-between gap-x-2 gap-y-3">
