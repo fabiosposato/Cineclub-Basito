@@ -286,7 +286,10 @@
                             <h3 class="flex items-center gap-1.5 text-sm font-bold text-amber-400"><span aria-hidden="true">📋</span> La mia lista</h3>
                             <p class="text-[11px] text-zinc-500">Solo tua: i film che vuoi vedere. Quelli visti finiscono nei Visti.</p>
                         </div>
-                        <button type="button" data-action="open-import" class="btn-secondary shrink-0 py-1.5">⤓ Importa</button>
+                        <div class="flex shrink-0 gap-1.5">
+                            <button type="button" data-action="open-import" class="btn-secondary py-1.5">⤓ Importa</button>
+                            <button type="button" data-action="open-export" class="btn-secondary py-1.5" title="Esporta per Letterboxd">⤒ Esporta</button>
+                        </div>
                     </div>
                     <div>
                         <label for="list-search" class="sr-only">Cerca un film da aggiungere</label>
@@ -473,6 +476,28 @@
         </div>
     </div>
 
+    <!-- MODALE: esporta per Letterboxd -->
+    <div id="export-modal" hidden class="modal">
+        <div class="modal-panel">
+            <div class="flex items-center justify-between border-b border-zinc-800 pb-3">
+                <div>
+                    <h3 class="text-base font-bold text-white">Esporta per Letterboxd</h3>
+                    <p class="text-[11px] text-zinc-400">Due file: i da vedere e i visti</p>
+                </div>
+                <button type="button" data-action="close-modal" class="modal-close" aria-label="Chiudi">✕</button>
+            </div>
+            <p id="export-summary" class="text-xs text-zinc-300"></p>
+            <button type="button" id="export-btn" data-action="export-download" class="btn-primary w-full disabled:opacity-50">⤒ Crea i file</button>
+            <ol class="list-decimal space-y-1.5 pl-5 text-xs leading-relaxed text-zinc-300">
+                <li>Salva i file (sul telefono: "Salva su File").</li>
+                <li>Dal sito di Letterboxd, meglio dal computer, apri Settings → Data → Import.</li>
+                <li><span class="text-zinc-100">cineclub-da-vedere</span>: importalo nella <span class="text-zinc-100">Watchlist</span>. <span class="text-zinc-100">cineclub-visti</span>: importalo come film visti (nel profilo).</li>
+                <li>Letterboxd mostra un riepilogo: controlla gli abbinamenti, togli quelli sbagliati e conferma. Aggiunge senza cancellare quello che hai già; non scegliere l'opzione che sostituisce tutti gli elementi di una lista.</li>
+            </ol>
+            <p class="text-[10px] text-zinc-500">I file contengono solo id TMDB, titolo e anno: niente voti, date o dati personali.</p>
+        </div>
+    </div>
+
     <!-- MODALE: importa nella mia lista -->
     <div id="import-modal" hidden class="modal">
         <div class="modal-panel">
@@ -492,6 +517,13 @@
                     <span class="text-[11px] text-zinc-500">Fino a 150 titoli alla volta</span>
                 </div>
                 <button type="button" data-action="import-start" class="btn-primary w-full">Cerca i film</button>
+                <div class="space-y-2 border-t border-zinc-800 pt-3">
+                    <p class="text-xs leading-relaxed text-zinc-300"><span class="font-semibold text-zinc-100">Da Letterboxd:</span> sul sito di Letterboxd vai in Settings → Data → Export your data e scarica lo ZIP. Caricalo qui (oppure i file <span class="text-zinc-100">watchlist.csv</span> e <span class="text-zinc-100">watched.csv</span> che contiene): la watchlist va tra i Da vedere, i film visti nei Visti. Funziona anche con il file esportato da qui o con altri CSV con titolo e anno.</p>
+                    <input type="file" id="import-file" accept=".csv,.zip,text/csv,application/zip" multiple hidden>
+                    <button type="button" data-action="import-pick-file" class="btn-secondary w-full py-2.5">📄 Carica file (ZIP o CSV)</button>
+                    <p id="import-file-status" aria-live="polite" class="text-[11px] text-zinc-400"></p>
+                    <p class="text-[10px] text-zinc-500">Non si toglie niente dalla tua lista: i film nuovi si aggiungono, quelli già da vedere che risultano visti passano nei Visti. Prima di salvare controlli tutto.</p>
+                </div>
             </div>
             <div id="import-step-review" hidden class="space-y-3">
                 <p id="import-progress" aria-live="polite" class="text-xs text-zinc-300"></p>

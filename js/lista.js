@@ -16,7 +16,8 @@ import {
     refreshSheetExtra, setSheetExtra, sheetMovie
 } from "./tmdb.js";
 import {
-    parseImportText, cleanLine, bestMatch, toMarkSeenByClub, splitList, proposable, freeKey, FREE_KEY_RE, clubSawItem, LIST_MAX
+    parseImportText, cleanLine, bestMatch, toMarkSeenByClub, splitList, proposable, freeKey, FREE_KEY_RE, clubSawItem, LIST_MAX,
+    normTitle, rowsFromCsv, letterboxdCsv, mergeAction, FILE_IMPORT_MAX
 } from "./lista-logica.js";
 
 const POSTER_RE = /^\/[A-Za-z0-9_-]{5,60}\.(jpg|png)$/;
@@ -428,14 +429,23 @@ function pickFromList(key) {
     renderProposeStrip();
 }
 
-// --- Importa da un testo incollato ----------------------------------------------------
+// --- Importa: testo incollato o file (Letterboxd, CSV) ------------------------------------
+//
+// Niente si toglie: un film nuovo si aggiunge, uno già tra i da vedere che risulta visto passa nei Visti,
+// un titolo libero (senza copertina) viene sostituito dal film TMDB corrispondente. Tutto il resto resta com'è.
+// Prima di salvare c'è sempre la revisione con le copertine.
 
-const imp = { rows: [], running: false, token: 0 };
+const imp = { rows: [], running: false, token: 0, renderTimer: null, source: "text" };
 
 function setupImport() {
     $("import-text")?.addEventListener("input", () => {
         const n = parseImportText($("import-text").value).length;
         $("import-count").textContent = n ? `${n} ${n === 1 ? "titolo" : "titoli"}` : "";
+    });
+    $("import-file")?.addEventListener("change", (e) => {
+        const files = [...(e.target.files || [])];
+        e.target.value = "";
+        if (files.length) importFiles(files);
     });
 }
 
@@ -445,22 +455,46 @@ function openImport() {
     imp.running = false;
     $("import-text").value = "";
     $("import-count").textContent = "";
+    $("import-file-status").textContent = "";
+    $("import-progress").textContent = "";
+    $("import-rows").innerHTML = "";
+    imp.note = "";
     $("import-step-text").hidden = false;
     $("import-step-review").hidden = true;
     ctx.openModal("import-modal");
 }
 
-// La chiave che avrà la riga una volta aggiunta (per capire se è già in lista).
+// La chiave che avrà la riga una volta salvata.
 function rowKey(row) {
     if (row.free) return freeKey(row.title, validYear(row.year));
     const r = row.results[row.chosen];
     return r ? String(r.id) : null;
 }
 
-function refreshSelection(row) {
+// Un titolo libero già in lista che questo film TMDB può sostituire (stesso titolo).
+function freeTwin(row) {
+    if (row.free) return null;
+    const r = row.results[row.chosen];
+    if (!r) return null;
+    const titles = new Set([normTitle(r.title), normTitle(r.originalTitle), normTitle(row.title)].filter(Boolean));
+    return items.find((it) => !validId(it.tmdbId) && titles.has(normTitle(it.title))) || null;
+}
+
+// Cosa farà la riga: "add", "toSeen", "keep" (vedi mergeAction), con l'eventuale titolo libero da sostituire.
+function rowPlan(row) {
     const key = rowKey(row);
-    row.selected = !!key && !byKey.has(key)
-        && !imp.rows.some((o) => o !== row && o.selected && rowKey(o) === key);
+    if (!key) return { key: null, action: "none" };
+    const existing = byKey.get(key) || null;
+    const twin = existing ? null : freeTwin(row);
+    const action = mergeAction(existing, !!row.seen || !!twin?.seen);
+    return { key, existing, twin, action };
+}
+
+const isDuplicate = (row, key) => imp.rows.some((o) => o !== row && o.selected && rowKey(o) === key);
+
+function refreshSelection(row) {
+    const plan = rowPlan(row);
+    row.selected = plan.action !== "keep" && plan.action !== "none" && !isDuplicate(row, plan.key);
 }
 
 async function startImport() {
@@ -469,6 +503,112 @@ async function startImport() {
         ctx.showToast("Incolla almeno un titolo, uno per riga.");
         return;
     }
+    imp.source = "text";
+    runImport(parsed);
+}
+
+// --- File -------------------------------------------------------------------------
+
+const FILE_MAX_BYTES = 15 * 1024 * 1024;
+
+async function importFiles(files) {
+    const status = $("import-file-status");
+    status.textContent = "Leggo i file...";
+    const byKeyRow = new Map();
+    const notes = [];
+    try {
+        for (const file of files.slice(0, 10)) {
+            if (file.size > FILE_MAX_BYTES) {
+                notes.push(`${file.name}: troppo grande`);
+                continue;
+            }
+            const csvs = /\.zip$/i.test(file.name) || file.type === "application/zip"
+                ? await csvFromZip(file)
+                : [{ name: file.name, text: await file.text() }];
+            for (const { name, text } of csvs) {
+                const { items: rows, error } = rowsFromCsv(name, text);
+                if (error) {
+                    notes.push(`${name.split("/").pop()}: non ho trovato la colonna del titolo`);
+                    continue;
+                }
+                rows.forEach((r) => {
+                    const k = r.tmdbId ? `#${r.tmdbId}` : `${normTitle(r.title)}|${r.year || ""}`;
+                    const prev = byKeyRow.get(k);
+                    if (!prev) byKeyRow.set(k, r);
+                    else if (r.checked) prev.checked = true;          // visto in un file vince su "da vedere"
+                });
+            }
+        }
+    } catch (err) {
+        console.error(err);
+        status.textContent = err?.message === "zip_unsupported"
+            ? "Questo browser non apre lo ZIP: aprilo con l'app File (o Esplora file) e carica watchlist.csv e watched.csv."
+            : "Non sono riuscito a leggere il file. Se è uno ZIP, aprilo e carica i file .csv che contiene.";
+        return;
+    }
+    let rows = [...byKeyRow.values()];
+    // Prima i da vedere, poi i visti: se si arriva al limite, restano fuori i visti più vecchi.
+    rows.sort((a, b) => Number(!!a.checked) - Number(!!b.checked));
+    const room = Math.max(0, LIST_MAX - items.length);
+    const cut = rows.length > FILE_IMPORT_MAX ? rows.length - FILE_IMPORT_MAX : 0;
+    rows = rows.slice(0, FILE_IMPORT_MAX);
+    if (!rows.length) {
+        status.textContent = notes.length ? notes.join(" · ") : "Nel file non ho trovato film.";
+        return;
+    }
+    status.textContent = "";
+    imp.source = "file";
+    imp.note = [
+        ...notes,
+        cut ? `${cut} film oltre il limite di ${FILE_IMPORT_MAX} non sono stati letti` : "",
+        rows.length > room ? `la tua lista ha posto per altri ${room} film` : ""
+    ].filter(Boolean).join(" · ");
+    runImport(rows);
+}
+
+// ZIP (l'export di Letterboxd): prendo watchlist.csv e watched.csv, non le cartelle dei cancellati.
+async function csvFromZip(file) {
+    if (typeof DecompressionStream === "undefined") throw new Error("zip_unsupported");
+    const buf = new Uint8Array(await file.arrayBuffer());
+    const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+    let eocd = -1;
+    for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65557); i--) {
+        if (view.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+    }
+    if (eocd < 0) throw new Error("zip_bad");
+    const count = view.getUint16(eocd + 10, true);
+    let p = view.getUint32(eocd + 16, true);
+    const wanted = [];
+    for (let n = 0; n < count && p + 46 <= buf.length; n++) {
+        if (view.getUint32(p, true) !== 0x02014b50) break;
+        const method = view.getUint16(p + 10, true);
+        const size = view.getUint32(p + 20, true);
+        const nameLen = view.getUint16(p + 28, true);
+        const extraLen = view.getUint16(p + 30, true);
+        const commentLen = view.getUint16(p + 32, true);
+        const local = view.getUint32(p + 42, true);
+        const name = new TextDecoder().decode(buf.subarray(p + 46, p + 46 + nameLen));
+        p += 46 + nameLen + extraLen + commentLen;
+        const base = name.split("/").pop().toLowerCase();
+        const folders = name.toLowerCase().split("/").slice(0, -1);
+        if (!["watchlist.csv", "watched.csv"].includes(base)) continue;
+        if (folders.some((f) => /deleted|orphaned/.test(f))) continue;
+        if (view.getUint32(local, true) !== 0x04034b50) continue;
+        const start = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
+        const data = buf.subarray(start, start + size);
+        let bytes;
+        if (method === 0) bytes = data;
+        else if (method === 8) bytes = new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).arrayBuffer());
+        else continue;
+        wanted.push({ name, text: new TextDecoder().decode(bytes) });
+    }
+    if (!wanted.length) throw new Error("zip_empty");
+    return wanted;
+}
+
+// --- Ricerca e revisione ------------------------------------------------------------
+
+async function runImport(parsed) {
     const token = ++imp.token;
     const canSearch = searchEnabled() && navigator.onLine;
     imp.running = canSearch;
@@ -489,13 +629,24 @@ async function startImport() {
             await searchRow(row);
             if (token !== imp.token) return;
             refreshSelection(row);
-            renderImport();
+            scheduleRender();
         }
     };
     await Promise.all(Array.from({ length: IMPORT_PARALLEL }, worker));
     if (token !== imp.token) return;
     imp.running = false;
+    clearTimeout(imp.renderTimer);
+    imp.renderTimer = null;
     renderImport();
+}
+
+// Con elenchi lunghi ridisegno al massimo ogni 300 ms, non a ogni film trovato.
+function scheduleRender() {
+    if (imp.renderTimer) return;
+    imp.renderTimer = setTimeout(() => {
+        imp.renderTimer = null;
+        renderImport();
+    }, 300);
 }
 
 async function searchFor(title) {
@@ -503,14 +654,30 @@ async function searchFor(title) {
     return (body.results || []).filter((r) => validId(r.id) && r.title).slice(0, 8);
 }
 
-// Provo le ricerche della riga dalla più fedele alla più semplice; poi, se c'è, quella senza l'anno.
+// Con l'id TMDB (il nostro export): il film esatto. Altrimenti le ricerche della riga, dalla più fedele
+// alla più semplice, e se c'è quella senza l'anno.
 async function searchRow(row) {
     try {
+        if (validId(row.tmdbId)) {
+            try {
+                const { movie: m } = await api(`/movie/${row.tmdbId}`);
+                if (m && validId(m.id)) {
+                    row.results = [{ id: m.id, title: m.title || row.title, originalTitle: m.originalTitle || "", year: m.year, posterPath: m.posterPath }];
+                    row.chosen = 0;
+                    row.state = "found";
+                    row.free = false;
+                    row.query = row.title;
+                    return;
+                }
+            } catch (err) {
+                if (err.code !== "not_found") throw err;
+            }
+        }
         const tries = [...(row.queries?.length ? row.queries : [row.title]).map((q) => ({ q, wanted: row }))];
         if (row.alt) tries.push({ q: row.alt.title, wanted: row.alt });   // "Heat 1995": come "Heat" del 1995
         let results = [];
         let wanted = row;
-        row.query = tries[0].q;
+        row.query = tries[0]?.q || row.title;
         for (const t of tries) {
             results = await searchFor(t.q);
             if (results.length) {
@@ -541,43 +708,64 @@ function renderImport() {
     const rows = imp.rows;
     const done = rows.filter((r) => r.state !== "wait").length;
     const selected = rows.filter((r) => r.selected && rowKey(r));
-    const seenCount = selected.filter((r) => r.seen).length;
+    const plans = selected.map(rowPlan);
+    const adds = plans.filter((p) => p.action === "add" && !p.twin).length;
+    const toSeen = plans.filter((p) => p.action === "toSeen").length;
+    const updates = toSeen + plans.filter((p) => p.action === "add" && p.twin).length;
+    const seenCount = selected.filter((r, i) => r.seen && plans[i].action === "add").length;
     const freeCount = selected.filter((r) => r.free).length;
     $("import-progress").textContent = imp.running
         ? `Cerco su TMDB... ${done}/${rows.length}`
         : `${rows.filter((r) => r.state === "found").length} trovati su TMDB su ${rows.length}. Controlla, scegli cosa aggiungere e segna quelli che hai già visto.`
             + (freeCount ? ` ${freeCount} senza copertina.` : "")
-            + (seenCount ? ` ${seenCount} ${seenCount === 1 ? "andrà" : "andranno"} nei Visti.` : "");
+            + (seenCount ? ` ${seenCount} ${seenCount === 1 ? "nuovo andrà" : "nuovi andranno"} nei Visti.` : "")
+            + (toSeen ? ` ${toSeen} già in lista ${toSeen === 1 ? "passa" : "passano"} nei Visti.` : "")
+            + (imp.note ? ` (${imp.note})` : "");
     const add = $("import-add-btn");
     add.disabled = imp.running || !selected.length;
+    add.textContent = !selected.length ? "Niente da aggiungere"
+        : [adds ? `Aggiungi ${adds} film` : "", updates ? `${adds ? "e aggiorna" : "Aggiorna"} ${updates}` : ""].filter(Boolean).join(" ");
     document.querySelectorAll("[data-action=import-all-seen]").forEach((b) => { b.disabled = imp.running; });
-    add.textContent = selected.length ? `Aggiungi ${selected.length} film` : "Nessun film scelto";
 
     $("import-rows").innerHTML = rows.map((row, i) => {
         if (row.state === "wait") {
             return `<li class="flex items-center gap-3 px-3 py-2.5 opacity-60"><span class="h-12 w-8 shrink-0 animate-pulse rounded-md bg-zinc-800"></span><span class="min-w-0 truncate text-xs text-zinc-400">${escapeHtml(row.line)}</span></li>`;
         }
-        const key = rowKey(row);
-        const already = !!key && byKey.has(key);
+        const plan = rowPlan(row);
+        const keep = plan.action === "keep";
         const r = row.free ? null : row.results[row.chosen];
         const title = r ? r.title : row.title;
         const year = r ? validYear(r.year) : validYear(row.year);
-        const duplicate = !already && !row.selected && !!key && imp.rows.some((o, j) => j !== i && o.selected && rowKey(o) === key);
-        const sub = already ? "✓ Già nella tua lista"
-            : duplicate ? "Doppione: è già scelto più sopra"
-            : (row.free ? FREE_REASON[row.state] : `Da: «${row.line}»`);
+        const duplicate = !keep && !row.selected && !!plan.key && isDuplicate(row, plan.key);
+        let sub;
+        let subClass = "text-zinc-500";
+        if (keep) {
+            sub = plan.existing?.seen ? "✓ Già nei tuoi Visti" : "✓ Già nella tua lista";
+            subClass = "text-emerald-400";
+        } else if (plan.action === "toSeen") {
+            sub = "Già nella tua lista: passa nei Visti";
+            subClass = "text-emerald-400";
+        } else if (duplicate) {
+            sub = "Doppione: è già scelto più sopra";
+        } else if (plan.twin) {
+            sub = `Aggiunge la copertina a «${plan.twin.title}» della tua lista`;
+            subClass = "text-amber-400";
+        } else {
+            sub = row.free ? FREE_REASON[row.state] : `Da: «${row.line}»`;
+        }
+        const lockedSeen = !!plan.existing?.seen || !!plan.twin?.seen;
         const canChange = !imp.running;
         return `
         <li class="px-3 py-2.5 ${row.selected ? "" : "opacity-60"}">
             <div class="flex items-center gap-3">
-                <input type="checkbox" data-import-check="${i}" ${row.selected ? "checked" : ""} ${already ? "disabled" : ""} class="h-4 w-4 shrink-0 accent-amber-500" aria-label="Aggiungi ${escapeHtml(title)}">
+                <input type="checkbox" data-import-check="${i}" ${row.selected ? "checked" : ""} ${keep ? "disabled" : ""} class="h-4 w-4 shrink-0 accent-amber-500" aria-label="Aggiungi ${escapeHtml(title)}">
                 ${r ? posterHtml(r.posterPath, r.title, "w92", "h-12 w-8 rounded-md")
                     : `<span class="flex h-12 w-8 shrink-0 items-center justify-center rounded-md bg-zinc-800 text-xs" aria-hidden="true">✏️</span>`}
                 <span class="min-w-0 flex-1">
                     <span class="block truncate text-sm font-semibold text-white">${escapeHtml(title)}${year ? ` <span class="font-normal text-zinc-400">(${year})</span>` : ""}</span>
-                    <span class="block truncate text-[11px] ${already ? "text-emerald-400" : "text-zinc-500"}">${escapeHtml(sub)}</span>
+                    <span class="block truncate text-[11px] ${subClass}">${escapeHtml(sub)}</span>
                 </span>
-                ${already ? "" : `<button type="button" data-action="import-seen" data-index="${i}" aria-pressed="${row.seen}" title="Già visto: va nei Visti" class="shrink-0 rounded-lg border px-1.5 py-1 text-[11px] font-semibold transition ${row.seen ? "border-emerald-600/50 bg-emerald-950/60 text-emerald-300" : "border-zinc-700 text-zinc-500 hover:text-zinc-300"}">${row.seen ? "✓ Visto" : "Visto?"}</button>`}
+                ${lockedSeen ? "" : `<button type="button" data-action="import-seen" data-index="${i}" aria-pressed="${row.seen}" title="Già visto: va nei Visti" class="shrink-0 rounded-lg border px-1.5 py-1 text-[11px] font-semibold transition ${row.seen ? "border-emerald-600/50 bg-emerald-950/60 text-emerald-300" : "border-zinc-700 text-zinc-500 hover:text-zinc-300"}">${row.seen ? "✓ Visto" : "Visto?"}</button>`}
                 ${canChange ? `<button type="button" data-action="import-alt" data-index="${i}" class="shrink-0 rounded-lg px-2 py-1 text-[11px] font-semibold text-amber-400 hover:bg-zinc-800" aria-expanded="${row.showAlt}">${row.showAlt ? "Chiudi" : "Cambia"}</button>` : ""}
             </div>
             ${row.showAlt ? panelHtml(row, i) : ""}
@@ -642,8 +830,8 @@ async function researchRow(i) {
 function toggleImportRow(i, checked) {
     const row = imp.rows[i];
     if (!row || row.state === "wait") return;
-    const key = rowKey(row);
-    row.selected = checked && !!key && !byKey.has(key);
+    const plan = rowPlan(row);
+    row.selected = checked && plan.action !== "keep" && plan.action !== "none";
     renderImport();
 }
 
@@ -675,39 +863,72 @@ function chooseAlt(i, choice) {
     renderImport();
 }
 
+// Salva: aggiunge i nuovi, sposta nei Visti quelli già da vedere, sostituisce i titoli liberi con il film TMDB.
+// Non cancella mai un film della lista (il titolo libero sostituito diventa il film con la copertina).
 async function commitImport() {
     const uid = ctx.getUid();
     if (!uid || imp.running) return;
-    const picked = new Map();
+    const ops = new Map();
     imp.rows.forEach((row) => {
         if (!row.selected) return;
-        const key = rowKey(row);
-        if (!key || byKey.has(key) || picked.has(key)) return;
+        const plan = rowPlan(row);
+        if (!plan.key || ops.has(plan.key) || plan.action === "keep" || plan.action === "none") return;
         const r = row.free ? null : row.results[row.chosen];
         const movie = r
             ? { tmdbId: r.id, title: r.title, year: r.year, posterPath: r.posterPath }
             : { tmdbId: null, title: row.title, year: row.year, posterPath: "" };
-        picked.set(key, { movie, mine: !!row.seen });
+        ops.set(plan.key, { action: plan.action, movie, mine: !!row.seen || !!plan.twin?.seen, twin: plan.twin });
     });
-    const list = [...picked.entries()].slice(0, Math.max(0, LIST_MAX - items.length));
-    if (!list.length) return;
+    let room = Math.max(0, LIST_MAX - items.length);
+    const list = [...ops.entries()].filter(([, op]) => {
+        if (op.action !== "add" || op.twin) return true;     // aggiornare o sostituire non occupa posto
+        if (room <= 0) return false;
+        room--;
+        return true;
+    });
+    const skipped = ops.size - list.length;
+    if (!list.length) {
+        ctx.showToast(`La lista è piena (${LIST_MAX} film).`);
+        return;
+    }
     const btn = $("import-add-btn");
     btn.disabled = true;
-    btn.textContent = "Aggiungo...";
+    btn.textContent = "Salvo...";
+    let added = 0;
+    let updated = 0;
     try {
-        for (let i = 0; i < list.length; i += 400) {
+        for (let i = 0; i < list.length; i += 200) {
             const batch = writeBatch(ctx.db);
-            list.slice(i, i + 400).forEach(([key, { movie, mine }]) => batch.set(listDoc(uid, key), newDoc(movie, mine)));
+            list.slice(i, i + 200).forEach(([key, op]) => {
+                if (op.action === "toSeen") {
+                    batch.update(listDoc(uid, key), { seen: true, seenAt: serverTimestamp(), seenBy: "me", manual: true });
+                    updated++;
+                } else {
+                    batch.set(listDoc(uid, key), newDoc(op.movie, op.mine));
+                    if (op.twin) {
+                        batch.delete(listDoc(uid, op.twin._key));
+                        updated++;
+                    } else {
+                        added++;
+                    }
+                }
+            });
             await batch.commit();
         }
         imp.token++;
         ctx.closeModal("import-modal");
-        tab = list.every(([, v]) => v.mine) ? "seen" : "tosee";
+        tab = list.every(([, op]) => op.mine || op.action === "toSeen") ? "seen" : "tosee";
         renderList();
-        ctx.showToast(`${list.length} ${list.length === 1 ? "film aggiunto" : "film aggiunti"} alla tua lista`);
+        ctx.showToast([
+            added ? `${added} ${added === 1 ? "film aggiunto" : "film aggiunti"}` : "",
+            updated ? `${updated} ${updated === 1 ? "aggiornato" : "aggiornati"}` : "",
+            skipped ? `${skipped} non entrano: lista piena` : ""
+        ].filter(Boolean).join(", "));
     } catch (err) {
         console.error(err);
-        ctx.showToast("Non sono riuscito ad aggiungerli. Riprova.");
+        ctx.showToast(added || updated
+            ? "Salvataggio interrotto a metà: riapri Importa e riprova, i film già salvati non si duplicano."
+            : "Non sono riuscito a salvarli. Riprova.");
         renderImport();
     }
 }
@@ -715,6 +936,54 @@ async function commitImport() {
 export function onImportClosed() {
     imp.token++;
     imp.running = false;
+    clearTimeout(imp.renderTimer);
+    imp.renderTimer = null;
+    imp.note = "";
+}
+
+// --- Esporta per Letterboxd -----------------------------------------------------------
+
+function exportFiles() {
+    const { toSee, seen } = splitList(items);
+    const today = new Date().toISOString().slice(0, 10);
+    const files = [];
+    if (toSee.length) files.push(new File([letterboxdCsv(toSee)], `cineclub-da-vedere-${today}.csv`, { type: "text/csv" }));
+    if (seen.length) files.push(new File([letterboxdCsv(seen)], `cineclub-visti-${today}.csv`, { type: "text/csv" }));
+    return { files, toSee: toSee.length, seen: seen.length };
+}
+
+function openExport() {
+    const { toSee, seen } = splitList(items);
+    $("export-summary").textContent = toSee.length || seen.length
+        ? `${toSee.length} da vedere e ${seen.length} visti. I film senza copertina vanno con titolo e anno: Letterboxd prova ad abbinarli e te li fa controllare.`
+        : "La tua lista è vuota: aggiungi qualche film prima di esportare.";
+    $("export-btn").disabled = !(toSee.length || seen.length);
+    ctx.openModal("export-modal");
+}
+
+async function doExport() {
+    const { files } = exportFiles();
+    if (!files.length) return;
+    // Sul telefono: condividi (salva in File, manda a te stesso...). Altrimenti scarica i file.
+    if (navigator.canShare && navigator.canShare({ files })) {
+        try {
+            await navigator.share({ files, title: "La mia lista del Cineclub" });
+            return;
+        } catch (err) {
+            if (err?.name === "AbortError") return;
+        }
+    }
+    files.forEach((f, i) => setTimeout(() => {
+        const url = URL.createObjectURL(f);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = f.name;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 10000);
+    }, i * 400));
+    ctx.showToast(files.length === 1 ? "File scaricato" : "Due file scaricati");
 }
 
 // --- Azioni ---------------------------------------------------------------------------
@@ -780,7 +1049,10 @@ export const listaActions = {
         }
     },
     "import-choose": (el) => chooseAlt(Number(el.dataset.index), el.dataset.choice),
-    "import-add": () => commitImport()
+    "import-add": () => commitImport(),
+    "import-pick-file": () => $("import-file").click(),
+    "open-export": () => openExport(),
+    "export-download": () => doExport()
 };
 
 // La barra di "Cambia": ricordo cosa si scrive (senza ridisegnare) e Invio fa cercare.
