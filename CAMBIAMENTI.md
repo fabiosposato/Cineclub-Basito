@@ -5,6 +5,32 @@ L'ultimo giro di lavoro è sul branch `notifiche`; più sotto ci sono i giri pre
 
 ---
 
+## Importa: elenchi di ogni tipo e "Cambia" con la ricerca
+
+### Cosa c'è di nuovo
+- **Pulizia delle righe più robusta:** caselle di ogni forma anche attaccate al titolo (`[v]Seven`, `[ ]`, `[x]`,
+  `(x)`, `☐`, `☑️`, `✅`, `✔︎`, `√`), numeri (`1.`, `2)`, `3 -`), puntini, frecce, emoji davanti; in fondo spunte,
+  "(visto)", "- già visto", "(da vedere)", stelline e voti ("8/10"). Spuntato o "visto" -> Visti; casella vuota o
+  "da vedere" -> Da vedere. Titoli come "300: L'alba di un impero", "(500) giorni insieme", "[REC]", "1917" restano
+  interi.
+- **Più tentativi di ricerca:** se il titolo non si trova, l'app riprova senza le parti tra parentesi, poi solo con la
+  parte prima di " - ", poi senza simboli, e infine senza l'anno attaccato ("Heat 1995").
+- **"Cambia" con la barra di ricerca:** si apre già compilata con il testo usato; lo correggi e premi Invio (o Cerca)
+  per vedere nuovi risultati, senza tornare al testo. "Tieni … senza copertina" usa quello che hai scritto nella barra.
+  Esc chiude solo il pannello.
+- I doppioni dentro lo stesso elenco sono segnalati ("Doppione: è già scelto più sopra").
+
+### Cosa devi fare tu
+Niente: solo app.
+
+### Come l'abbiamo provata
+- **Logica:** 7 test nuovi (caselle, numeri ed emoji davanti, titoli con numeri e parentesi che restano interi,
+  spunte/parole/voti in fondo, righe che non sono film, ricerche di riserva, checklist incollata dal telefono).
+- **App nel browser (run12):** `[v]Seven` trovato e nei Visti, "- da vedere" tolto, barra di "Cambia" compilata e
+  con Invio, Esc che chiude solo il pannello, doppione segnalato, titolo libero preso dalla barra.
+
+---
+
 ## Sezione Profilo e "La mia lista"
 
 ### Cosa c'è di nuovo
