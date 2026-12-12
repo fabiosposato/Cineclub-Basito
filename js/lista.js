@@ -16,7 +16,7 @@ import {
     refreshSheetExtra, setSheetExtra, sheetMovie
 } from "./tmdb.js";
 import {
-    parseImportText, bestMatch, toMarkSeenByClub, splitList, proposable, freeKey, FREE_KEY_RE, clubSawItem, LIST_MAX
+    parseImportText, cleanLine, bestMatch, toMarkSeenByClub, splitList, proposable, freeKey, FREE_KEY_RE, clubSawItem, LIST_MAX
 } from "./lista-logica.js";
 
 const POSTER_RE = /^\/[A-Za-z0-9_-]{5,60}\.(jpg|png)$/;
@@ -503,13 +503,21 @@ async function searchFor(title) {
     return (body.results || []).filter((r) => validId(r.id) && r.title).slice(0, 8);
 }
 
+// Provo le ricerche della riga dalla più fedele alla più semplice; poi, se c'è, quella senza l'anno.
 async function searchRow(row) {
     try {
-        let results = await searchFor(row.title);
+        const tries = [...(row.queries?.length ? row.queries : [row.title]).map((q) => ({ q, wanted: row }))];
+        if (row.alt) tries.push({ q: row.alt.title, wanted: row.alt });   // "Heat 1995": come "Heat" del 1995
+        let results = [];
         let wanted = row;
-        if (!results.length && row.alt) {           // "Heat 1995": riprovo come "Heat" del 1995
-            results = await searchFor(row.alt.title);
-            wanted = row.alt;
+        row.query = tries[0].q;
+        for (const t of tries) {
+            results = await searchFor(t.q);
+            if (results.length) {
+                row.query = t.q;
+                wanted = t.wanted;
+                break;
+            }
         }
         row.results = results;
         row.chosen = bestMatch(results, wanted);
@@ -553,9 +561,11 @@ function renderImport() {
         const r = row.free ? null : row.results[row.chosen];
         const title = r ? r.title : row.title;
         const year = r ? validYear(r.year) : validYear(row.year);
-        const sub = already ? "✓ Già nella tua lista" : (row.free ? FREE_REASON[row.state] : `Da: «${row.line}»`);
-        const alts = row.results.map((o, j) => ({ o, j })).filter(({ j }) => row.free || j !== row.chosen);
-        const canChange = alts.length > 0 || !row.free;
+        const duplicate = !already && !row.selected && !!key && imp.rows.some((o, j) => j !== i && o.selected && rowKey(o) === key);
+        const sub = already ? "✓ Già nella tua lista"
+            : duplicate ? "Doppione: è già scelto più sopra"
+            : (row.free ? FREE_REASON[row.state] : `Da: «${row.line}»`);
+        const canChange = !imp.running;
         return `
         <li class="px-3 py-2.5 ${row.selected ? "" : "opacity-60"}">
             <div class="flex items-center gap-3">
@@ -569,18 +579,63 @@ function renderImport() {
                 ${already ? "" : `<button type="button" data-action="import-seen" data-index="${i}" aria-pressed="${row.seen}" title="Già visto: va nei Visti" class="shrink-0 rounded-lg border px-1.5 py-1 text-[11px] font-semibold transition ${row.seen ? "border-emerald-600/50 bg-emerald-950/60 text-emerald-300" : "border-zinc-700 text-zinc-500 hover:text-zinc-300"}">${row.seen ? "✓ Visto" : "Visto?"}</button>`}
                 ${canChange ? `<button type="button" data-action="import-alt" data-index="${i}" class="shrink-0 rounded-lg px-2 py-1 text-[11px] font-semibold text-amber-400 hover:bg-zinc-800" aria-expanded="${row.showAlt}">${row.showAlt ? "Chiudi" : "Cambia"}</button>` : ""}
             </div>
-            ${row.showAlt ? `<ul class="mt-2 space-y-1 rounded-lg border border-zinc-800 bg-zinc-900/60 p-1">${alts.map(({ o, j }) => `
-                <li><button type="button" data-action="import-choose" data-index="${i}" data-choice="${j}" class="flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left hover:bg-zinc-800">
-                    ${posterHtml(o.posterPath, o.title, "w92", "h-9 w-6 rounded")}
-                    <span class="min-w-0 truncate text-xs text-zinc-200">${escapeHtml(o.title)}${validYear(o.year) ? ` <span class="text-zinc-500">(${o.year})</span>` : ""}</span>
-                </button></li>`).join("")}
-                ${row.free ? "" : `<li><button type="button" data-action="import-choose" data-index="${i}" data-choice="free" class="flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left hover:bg-zinc-800">
-                    <span class="flex h-9 w-6 shrink-0 items-center justify-center rounded bg-zinc-800 text-[10px]" aria-hidden="true">✏️</span>
-                    <span class="min-w-0 truncate text-xs text-zinc-300">Tieni «${escapeHtml(row.title)}» senza copertina</span>
-                </button></li>`}
-            </ul>` : ""}
+            ${row.showAlt ? panelHtml(row, i) : ""}
         </li>`;
     }).join("");
+}
+
+// "Cambia": una ricerca già compilata con il testo usato, modificabile lì; sotto i risultati e il titolo libero.
+function panelHtml(row, i) {
+    const results = row.panelResults || row.results;
+    const query = row.panelQuery ?? row.query ?? row.title;
+    const free = cleanLine(query)?.title || row.title;
+    const list = results.map((o, j) => ({ o, j })).filter(({ j }) => row.panelResults || row.free || j !== row.chosen);
+    return `
+            <div class="mt-2 space-y-1.5 rounded-lg border border-zinc-800 bg-zinc-900/60 p-2">
+                <div class="flex gap-1.5">
+                    <label for="import-q-${i}" class="sr-only">Cerca un altro film</label>
+                    <input type="search" id="import-q-${i}" data-import-query="${i}" value="${escapeHtml(query)}" maxlength="100" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" class="input min-w-0 flex-1 py-1.5 text-sm">
+                    <button type="button" data-action="import-research" data-index="${i}" class="btn-secondary shrink-0 py-1.5 text-amber-400" ${row.panelBusy ? "disabled" : ""}>${row.panelBusy ? "..." : "Cerca"}</button>
+                </div>
+                ${row.panelError ? `<p class="px-1 text-[11px] text-rose-400">${escapeHtml(row.panelError)}</p>` : ""}
+                ${row.panelResults && !row.panelResults.length && !row.panelBusy ? `<p class="px-1 text-[11px] text-zinc-500">Nessun film trovato: correggi il titolo o tienilo senza copertina.</p>` : ""}
+                <ul class="space-y-1">${list.map(({ o, j }) => `
+                    <li><button type="button" data-action="import-choose" data-index="${i}" data-choice="${j}" class="flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left hover:bg-zinc-800">
+                        ${posterHtml(o.posterPath, o.title, "w92", "h-9 w-6 rounded")}
+                        <span class="min-w-0 truncate text-xs text-zinc-200">${escapeHtml(o.title)}${validYear(o.year) ? ` <span class="text-zinc-500">(${o.year})</span>` : ""}${o.originalTitle && o.originalTitle !== o.title ? ` <span class="text-zinc-500">· ${escapeHtml(o.originalTitle)}</span>` : ""}</span>
+                    </button></li>`).join("")}
+                    <li><button type="button" data-action="import-choose" data-index="${i}" data-choice="free" class="flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left hover:bg-zinc-800">
+                        <span class="flex h-9 w-6 shrink-0 items-center justify-center rounded bg-zinc-800 text-[10px]" aria-hidden="true">✏️</span>
+                        <span class="min-w-0 truncate text-xs text-zinc-300">Tieni «${escapeHtml(free)}» senza copertina</span>
+                    </button></li>
+                </ul>
+            </div>`;
+}
+
+async function researchRow(i) {
+    const row = imp.rows[i];
+    if (!row || row.panelBusy) return;
+    const q = String(row.panelQuery ?? row.query ?? row.title).trim().slice(0, 100);
+    if (q.length < 2) {
+        row.panelError = "Scrivi almeno due lettere.";
+        renderImport();
+        return;
+    }
+    row.panelBusy = true;
+    row.panelError = "";
+    renderImport();
+    const token = imp.token;
+    try {
+        const results = await searchFor(q);
+        if (token !== imp.token) return;
+        row.panelResults = results;
+    } catch (err) {
+        if (token !== imp.token) return;
+        row.panelError = errorMessage(err.code);
+    }
+    row.panelBusy = false;
+    renderImport();
+    document.getElementById(`import-q-${i}`)?.focus();
 }
 
 function toggleImportRow(i, checked) {
@@ -595,13 +650,24 @@ function chooseAlt(i, choice) {
     const row = imp.rows[i];
     if (!row) return;
     if (choice === "free") {
+        // Il titolo libero è quello scritto nella barra (ripulito), se c'è.
+        const typed = cleanLine(row.panelQuery ?? "");
+        if (typed) {
+            row.title = typed.title;
+            row.year = typed.year;
+        }
         row.free = true;
     } else {
+        const results = row.panelResults || row.results;
         const j = Number(choice);
-        if (!row.results[j]) return;
+        if (!results[j]) return;
+        row.results = results;
         row.chosen = j;
         row.free = false;
     }
+    row.panelResults = null;
+    row.panelQuery = undefined;
+    row.panelError = "";
     row.showAlt = false;
     row.selected = false;
     refreshSelection(row);
@@ -684,12 +750,21 @@ export const listaActions = {
         $("import-step-review").hidden = true;
     },
     "import-alt": (el) => {
-        const row = imp.rows[Number(el.dataset.index)];
-        if (row) {
-            row.showAlt = !row.showAlt;
-            renderImport();
+        const i = Number(el.dataset.index);
+        const row = imp.rows[i];
+        if (!row || imp.running) return;
+        row.showAlt = !row.showAlt;
+        row.panelResults = null;
+        row.panelQuery = undefined;
+        row.panelError = "";
+        renderImport();
+        if (row.showAlt) {
+            const input = document.getElementById(`import-q-${i}`);
+            input?.focus();
+            input?.select();
         }
     },
+    "import-research": (el) => researchRow(Number(el.dataset.index)),
     "import-seen": (el) => {
         const row = imp.rows[Number(el.dataset.index)];
         if (row) {
@@ -700,6 +775,30 @@ export const listaActions = {
     "import-choose": (el) => chooseAlt(Number(el.dataset.index), el.dataset.choice),
     "import-add": () => commitImport()
 };
+
+// La barra di "Cambia": ricordo cosa si scrive (senza ridisegnare) e Invio fa cercare.
+document.addEventListener("input", (e) => {
+    const input = e.target.closest?.("[data-import-query]");
+    if (input) {
+        const row = imp.rows[Number(input.dataset.importQuery)];
+        if (row) row.panelQuery = input.value;
+    }
+});
+document.addEventListener("keydown", (e) => {
+    const input = e.target.closest?.("[data-import-query]");
+    if (!input) return;
+    if (e.key === "Enter") {
+        e.preventDefault();
+        researchRow(Number(input.dataset.importQuery));
+    } else if (e.key === "Escape") {
+        e.stopPropagation();               // chiude il pannello, non il riquadro dell'importazione
+        const row = imp.rows[Number(input.dataset.importQuery)];
+        if (row) {
+            row.showAlt = false;
+            renderImport();
+        }
+    }
+}, true);   // in cattura: prima del gestore generale, che con Esc chiuderebbe tutta la finestra
 
 // Le caselle della revisione non passano dalle azioni (sono "change", non "click").
 document.addEventListener("change", (e) => {

@@ -4,24 +4,113 @@ export const LIST_MAX = 1000;        // film al massimo nella lista di una perso
 export const IMPORT_MAX = 150;       // titoli al massimo per ogni importazione
 const TITLE_MAX = 100;               // il servizio accetta ricerche fino a 100 caratteri
 
-// Segni con cui iniziano le righe di un elenco: trattini, puntini, numeri, caselle delle Note.
-const LEADING_MARK = /^\s*(?:[-*+•·‣⁃–—>]+|\d{1,3}\s*[.)\]:-]|\[\s*[xX✓✔]?\s*\]|[☐☑☒✅✔✓◻◼▫▪■□●○◦⬜⬛🔲🔳]+)\s*/u;
-const TRAILING_MARK = /\s*(?:[✅✔✓☑☒]+|\[\s*[xX✓✔]?\s*\])\s*$/u;
+// --- Lettura del testo incollato -------------------------------------------------------
+//
+// Ogni riga passa da tre fasi:
+// 1. davanti: tolgo caselle ([ ], [x], [v], (x), ☐, ☑, ✅...), puntini, trattini, numeri ("1.", "2)", "3 -"),
+//    emoji, e capisco se la riga era spuntata;
+// 2. in fondo: tolgo spunte (✓ ✔️ ✅), "(visto)", "- da vedere", stelline e voti ("8/10");
+// 3. anno in fondo, se è chiaramente un anno.
+// Poi preparo più ricerche, dalla più fedele alla più semplice (senza parentesi, solo la parte prima di " - ").
+
+const INVISIBLE = /[\u200B-\u200D\u2060\uFE0E\uFE0F\u00AD]/gu;
+// Casella tra parentesi con al massimo un carattere dentro: [ ], [x], [v], [✓], (x), ( ).
+const BOX_LEAD = /^[[(]\s*([^\])\s]?)\s*[\])]\s*/u;
+const BOX_ON = /^[xXvV✓✔√*+•●■]$/u;
+const SYMBOL_ON_LEAD = /^[☑☒✅✔✓√]+\s*/u;
+const SYMBOL_OFF_LEAD = /^[☐◻◽⬜🔲□❏❐❑❒]+\s*/u;
+const BULLET_LEAD = /^(?:[-*+•·‣⁃–—>◦○●■▪▫►▶→⇒~#|]+|\d{1,3}[.)](?!\d)|\d{1,3}\s+[-–—]\s+)\s*/u;
+const EMOJI_LEAD = /^(?:\p{Extended_Pictographic}|\p{Emoji_Modifier}|\u20E3)+\s*/u;
+const SYMBOL_ON_TRAIL = /\s*(?:[☑☒✅✔✓√]+|[[(]\s*[xXvV✓✔]\s*[\])])\s*$/u;
+const SYMBOL_OFF_TRAIL = /\s*(?:[☐◻◽⬜🔲□]+|[[(]\s*[\])])\s*$/u;
+const WORD_ON_TRAIL = /\s*(?:[[(]\s*(?:visto|vista|visti|viste|gi[aà] visto|seen|watched|fatto|done|ok)\s*[\])]|[-–—:,|]\s*(?:visto|vista|visti|viste|gi[aà] visto|seen|watched|fatto|done))\s*$/iu;
+const WORD_OFF_TRAIL = /\s*(?:[[(]\s*(?:da vedere|to watch|todo|to do)\s*[\])]|[-–—:,|]\s*(?:da vedere|to watch|todo))\s*$/iu;
+const RATING_TRAIL = /\s*(?:[★☆⭐✩✪]+(?:\s*[½])?|\d{1,2}(?:[.,]\d)?\s*\/\s*(?:10|5)|\d(?:[.,]5)?\s*stelle)\s*$/iu;
+const EMOJI_TRAIL = /\s*(?:\p{Extended_Pictographic}|\p{Emoji_Modifier})+\s*$/u;
 // Anno in fondo: "Heat (1995)", "Heat [1995]", "Heat - 1995", "Heat, 1995". Con il solo spazio ("Heat 1995")
 // è ambiguo ("Blade Runner 2049"): lo tengo nel titolo e preparo un secondo tentativo senza.
 const YEAR_MARKED = /^(.+?)\s*(?:[([]\s*((?:18|19|20)\d{2})\s*[)\]]|[,–—-]\s*((?:18|19|20)\d{2}))\s*$/u;
 const YEAR_SPACED = /^(.+?)\s+((?:18|19|20)\d{2})$/u;
-// Caselle spuntate o no (checklist delle Note, Markdown): spuntati -> già visti.
-const CHECKED_LEAD = /^\s*(?:[-*+•]\s*)?(?:\[\s*[xX✓✔]\s*\]|[☑☒✅✔✓])/u;
-const CHECKED_TRAIL = /(?:\[\s*[xX✓✔]\s*\]|[☑☒✅✔✓])\s*$/u;
-const UNCHECKED_LEAD = /^\s*(?:[-*+•]\s*)?(?:\[\s*\]|[☐◻⬜🔲])/u;
 const plausibleYear = (y) => y >= 1888 && y <= new Date().getFullYear() + 3;
 
-// Testo incollato (una nota, un elenco) -> [{ line, title, year, checked }], senza doppioni.
+// Una riga -> { title, year, checked, alt } oppure null se non sembra un film (vuota, intestazione).
+export function cleanLine(raw) {
+    let t = String(raw || "").normalize("NFC").replace(INVISIBLE, "").replace(/\s+/g, " ").trim();
+    let checked = null;
+    const mark = (v) => { if (checked === null || v === true) checked = v; };
+
+    // 1. davanti
+    for (let i = 0; i < 6; i++) {
+        const before = t;
+        const box = BOX_LEAD.exec(t);
+        if (box && !/^\d/.test(box[1])) {
+            mark(box[1] === "" || box[1] === "-" ? false : BOX_ON.test(box[1]));
+            t = t.slice(box[0].length);
+        } else if (SYMBOL_ON_LEAD.test(t)) {
+            mark(true);
+            t = t.replace(SYMBOL_ON_LEAD, "");
+        } else if (SYMBOL_OFF_LEAD.test(t)) {
+            mark(false);
+            t = t.replace(SYMBOL_OFF_LEAD, "");
+        } else {
+            t = t.replace(BULLET_LEAD, "").replace(EMOJI_LEAD, "");
+        }
+        if (t === before) break;
+    }
+    // 2. in fondo
+    for (let i = 0; i < 6; i++) {
+        const before = t;
+        if (SYMBOL_ON_TRAIL.test(t) || WORD_ON_TRAIL.test(t)) {
+            mark(true);
+            t = t.replace(SYMBOL_ON_TRAIL, "").replace(WORD_ON_TRAIL, "");
+        } else if (SYMBOL_OFF_TRAIL.test(t) || WORD_OFF_TRAIL.test(t)) {
+            mark(false);
+            t = t.replace(SYMBOL_OFF_TRAIL, "").replace(WORD_OFF_TRAIL, "");
+        } else if (RATING_TRAIL.test(t)) {
+            t = t.replace(RATING_TRAIL, "");
+        } else {
+            t = t.replace(EMOJI_TRAIL, "");     // dopo le spunte: ✅ va riconosciuto, non solo tolto
+        }
+        t = t.trim();
+        if (t === before) break;
+    }
+    if (!t || /:\s*$/.test(t)) return null;              // "Film da vedere:" è un titolo della nota
+
+    // 3. anno
+    let year = null;
+    let alt = null;
+    const marked = YEAR_MARKED.exec(t);
+    const spaced = marked ? null : YEAR_SPACED.exec(t);
+    if (marked && plausibleYear(Number(marked[2] || marked[3]))) {
+        t = marked[1].trim();
+        year = Number(marked[2] || marked[3]);
+    } else if (spaced && plausibleYear(Number(spaced[2]))) {
+        alt = { title: cleanQuotes(spaced[1]).slice(0, TITLE_MAX), year: Number(spaced[2]) };
+    }
+    const title = cleanQuotes(t).slice(0, TITLE_MAX);
+    if (title.length < 2 || !/[\p{L}\p{N}]/u.test(title)) return null;
+    return { title, year, checked, alt: alt && alt.title.length >= 2 ? alt : null };
+}
+
+// Ricerche da provare, dalla più fedele alla più semplice, senza ripetizioni.
+export function searchQueries(title) {
+    const out = [];
+    const add = (q) => {
+        const c = cleanQuotes(String(q || "").replace(/\s+/g, " ")).replace(/[-–—:,;|/]+$/u, "").trim();
+        if (c.length >= 2 && /[\p{L}\p{N}]/u.test(c) && !out.some((o) => o.toLowerCase() === c.toLowerCase())) out.push(c.slice(0, TITLE_MAX));
+    };
+    add(title);
+    add(String(title).replace(/\s*[[(][^\])]*[\])]\s*/gu, " "));          // senza parti tra parentesi
+    add(String(title).split(/\s+[-–—|]\s+|\s+\/\s+/u)[0]);                  // solo prima di " - " o " / "
+    add(String(title).replace(/\s*[[(][^\])]*[\])]\s*/gu, " ").replace(/[^\p{L}\p{N}'’&:.!?\s-]+/gu, " "));   // senza simboli strani
+    return out.slice(0, 4);
+}
+
+// Testo incollato (una nota, un elenco) -> [{ line, title, year, checked, alt?, queries }], senza doppioni.
 // checked: true se la riga era spuntata, false se aveva una casella vuota, null se non si sa.
 export function parseImportText(text) {
     if (typeof text !== "string") return [];
-    let lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    let lines = text.split(/\r\n|\r|\n|\u2028|\u2029/).map((l) => l.trim()).filter(Boolean);
     // Una riga sola con più titoli separati da ";" o da almeno due ", ": la divido.
     if (lines.length === 1 && (lines[0].includes(";") || (lines[0].match(/,\s/g) || []).length >= 2)) {
         lines = lines[0].split(/;|,\s/).map((l) => l.trim()).filter(Boolean);
@@ -29,28 +118,13 @@ export function parseImportText(text) {
     const out = [];
     const seen = new Set();
     for (const raw of lines) {
-        const checked = CHECKED_LEAD.test(raw) || CHECKED_TRAIL.test(raw) ? true : (UNCHECKED_LEAD.test(raw) ? false : null);
-        let title = raw;
-        for (let i = 0; i < 3; i++) title = title.replace(LEADING_MARK, "");
-        title = title.replace(TRAILING_MARK, "").trim();
-        if (!title || /:\s*$/.test(title)) continue;          // "Film da vedere:" è un titolo della nota
-        let year = null;
-        let alt = null;
-        const marked = YEAR_MARKED.exec(title);
-        const spaced = marked ? null : YEAR_SPACED.exec(title);
-        if (marked && plausibleYear(Number(marked[2] || marked[3]))) {
-            title = marked[1].trim();
-            year = Number(marked[2] || marked[3]);
-        } else if (spaced && plausibleYear(Number(spaced[2]))) {
-            alt = { title: cleanQuotes(spaced[1]).slice(0, TITLE_MAX), year: Number(spaced[2]) };
-        }
-        title = cleanQuotes(title).slice(0, TITLE_MAX);
-        if (title.length < 2) continue;
-        const key = `${normTitle(title)}|${year || ""}`;
+        const c = cleanLine(raw);
+        if (!c) continue;
+        const key = `${normTitle(c.title)}|${c.year || ""}`;
         if (seen.has(key)) continue;
         seen.add(key);
-        const item = { line: raw.slice(0, 200), title, year, checked };
-        if (alt && alt.title.length >= 2) item.alt = alt;
+        const item = { line: raw.slice(0, 200), title: c.title, year: c.year, checked: c.checked, queries: searchQueries(c.title) };
+        if (c.alt) item.alt = c.alt;
         out.push(item);
         if (out.length >= IMPORT_MAX) break;
     }

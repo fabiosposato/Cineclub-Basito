@@ -1,7 +1,7 @@
 // Test della logica di "La mia lista": node --test test/lista.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseImportText, bestMatch, normTitle, toMarkSeenByClub, splitList, proposable, IMPORT_MAX, freeKey, FREE_KEY_RE, itemKey, clubSawItem } from "../js/lista-logica.js";
+import { parseImportText, cleanLine, searchQueries, bestMatch, normTitle, toMarkSeenByClub, splitList, proposable, IMPORT_MAX, freeKey, FREE_KEY_RE, itemKey, clubSawItem } from "../js/lista-logica.js";
 
 const titles = (text) => parseImportText(text).map((r) => [r.title, r.year]);
 
@@ -129,4 +129,81 @@ test("titoli liberi: visti dal club e proponibili per titolo", () => {
     assert.equal(clubSawItem({ tmdbId: null, title: "Heat" }, weeks), false, "serata con TMDB: non vale per i titoli liberi");
     assert.equal(clubSawItem({ tmdbId: 949, title: "x" }, weeks), true);
     assert.deepEqual(proposable(items, weeks).map((i) => i.title).sort(), ["Heat", "Otto e mezzo"], "già in calendario (anche a mano): esclusi");
+});
+
+const clean = (l) => { const c = cleanLine(l); return c && [c.title, c.year, c.checked]; };
+
+test("pulizia: caselle di ogni tipo, anche attaccate al titolo", () => {
+    assert.deepEqual(clean("[v]Seven"), ["Seven", null, true]);
+    assert.deepEqual(clean("[V] Seven"), ["Seven", null, true]);
+    assert.deepEqual(clean("[ ]Seven"), ["Seven", null, false]);
+    assert.deepEqual(clean("[]Seven"), ["Seven", null, false]);
+    assert.deepEqual(clean("[✓] Seven"), ["Seven", null, true]);
+    assert.deepEqual(clean("(x) Seven"), ["Seven", null, true]);
+    assert.deepEqual(clean("( ) Seven"), ["Seven", null, false]);
+    assert.deepEqual(clean("- [x] Seven"), ["Seven", null, true]);
+    assert.deepEqual(clean("* [ ] Seven"), ["Seven", null, false]);
+    assert.deepEqual(clean("☑️ Seven"), ["Seven", null, true], "con il selettore emoji invisibile");
+    assert.deepEqual(clean("✔︎Seven"), ["Seven", null, true]);
+    assert.deepEqual(clean("☐Seven"), ["Seven", null, false]);
+    assert.deepEqual(clean("√ Seven"), ["Seven", null, true]);
+});
+
+test("pulizia: numeri, puntini, emoji davanti", () => {
+    assert.deepEqual(clean("1.Seven"), ["Seven", null, null]);
+    assert.deepEqual(clean("12) Seven"), ["Seven", null, null]);
+    assert.deepEqual(clean("3 - Seven"), ["Seven", null, null]);
+    assert.deepEqual(clean("🎬 Seven"), ["Seven", null, null]);
+    assert.deepEqual(clean("👉🏻 Seven"), ["Seven", null, null]);
+    assert.deepEqual(clean("→ Seven"), ["Seven", null, null]);
+    assert.deepEqual(clean("◦\tSeven"), ["Seven", null, null]);
+});
+
+test("pulizia: i titoli con numeri, parentesi e due punti restano interi", () => {
+    assert.deepEqual(clean("300: L'alba di un impero"), ["300: L'alba di un impero", null, null]);
+    assert.deepEqual(clean("2001: Odissea nello spazio"), ["2001: Odissea nello spazio", null, null]);
+    assert.deepEqual(clean("(500) giorni insieme"), ["(500) giorni insieme", null, null]);
+    assert.deepEqual(clean("[REC]"), ["[REC]", null, null]);
+    assert.deepEqual(clean("8½"), ["8½", null, null]);
+    assert.deepEqual(clean("Ocean's 8"), ["Ocean's 8", null, null]);
+    assert.deepEqual(clean("1917"), ["1917", null, null]);
+});
+
+test("pulizia: in fondo spunte, parole, voti ed emoji", () => {
+    assert.deepEqual(clean("Seven ✅"), ["Seven", null, true]);
+    assert.deepEqual(clean("Seven ✔️"), ["Seven", null, true]);
+    assert.deepEqual(clean("Seven [x]"), ["Seven", null, true]);
+    assert.deepEqual(clean("Seven (visto)"), ["Seven", null, true]);
+    assert.deepEqual(clean("Seven - visto"), ["Seven", null, true]);
+    assert.deepEqual(clean("Seven - già visto"), ["Seven", null, true]);
+    assert.deepEqual(clean("Seven (da vedere)"), ["Seven", null, false]);
+    assert.deepEqual(clean("Seven ★★★★"), ["Seven", null, null]);
+    assert.deepEqual(clean("Seven 8/10"), ["Seven", null, null]);
+    assert.deepEqual(clean("Seven (1995) ✅ 9/10"), ["Seven", 1995, true]);
+    assert.deepEqual(clean("Seven 🔥"), ["Seven", null, null]);
+});
+
+test("pulizia: righe che non sono film", () => {
+    assert.equal(cleanLine("Film da vedere:"), null);
+    assert.equal(cleanLine("- [ ]"), null);
+    assert.equal(cleanLine("✅"), null);
+    assert.equal(cleanLine("------"), null);
+    assert.equal(cleanLine("🎬🍿"), null);
+});
+
+test("ricerche di riserva: senza parentesi e prima del trattino", () => {
+    assert.deepEqual(searchQueries("Seven"), ["Seven"]);
+    assert.deepEqual(searchQueries("Seven (Fincher)"), ["Seven (Fincher)", "Seven"]);
+    assert.deepEqual(searchQueries("Seven - consigliato da Marco"), ["Seven - consigliato da Marco", "Seven"]);
+    assert.deepEqual(searchQueries("Seven [v]"), ["Seven [v]", "Seven"]);
+    assert.ok(searchQueries("Amélie").includes("Amélie"));
+});
+
+test("importa: una checklist come la incolla il telefono", () => {
+    const rows = parseImportText("Film\n[v]Seven\n[ ]Heat\n[v] Alien (1979)\n\u2028[ ] Dune\n\n✅ Her\n☐ Arrival");
+    assert.deepEqual(rows.map((r) => [r.title, r.year, r.checked]), [
+        ["Film", null, null], ["Seven", null, true], ["Heat", null, false], ["Alien", 1979, true],
+        ["Dune", null, false], ["Her", null, true], ["Arrival", null, false]
+    ]);
+    assert.ok(rows.every((r) => Array.isArray(r.queries) && r.queries.length >= 1));
 });
