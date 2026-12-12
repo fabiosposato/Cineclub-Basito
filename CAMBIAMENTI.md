@@ -19,6 +19,8 @@ L'ultimo giro di lavoro è sul branch `notifiche`; più sotto ci sono i giri pre
   per vedere nuovi risultati, senza tornare al testo. "Tieni … senza copertina" usa quello che hai scritto nella barra.
   Esc chiude solo il pannello.
 - I doppioni dentro lo stesso elenco sono segnalati ("Doppione: è già scelto più sopra").
+- Riconosciute anche croci (✗ ✘ ✖) e caselle `{x}`, `<x>`. Nella revisione **✓ Tutti visti / Nessuno visto** segna
+  tutte le righe insieme (utile quando copiando una checklist le spunte spariscono).
 
 ### Cosa devi fare tu
 Niente: solo app.
