@@ -381,3 +381,98 @@ test("lista: segnare visto e leggere solo la propria", { skip }, async () => {
     assert.equal(await update(MEMBER, `users/${MEMBER}/watchlist/603`, { seen: true, seenAt: TS, seenBy: "club" }), OK);
     assert.equal(await readDoc(ADMIN, `users/${MEMBER}/watchlist/603`), DENIED);
 });
+
+// --- Motivo del voto, data alternativa, "già visto" -----------------------------------
+
+test("risposte: motivo 'visto' o 'data' ammesso, altri valori negati", { skip }, async () => {
+    assert.equal(await write(MEMBER, R, { ...RSVP_OK, answer: "no", reason: "visto" }), OK);
+    assert.equal(await write(MEMBER, R, { ...RSVP_OK, answer: "forse", reason: "data" }), OK);
+    assert.equal(await write(MEMBER, R, { ...RSVP_OK, answer: "no", reason: "" }), OK, "motivo tolto");
+    assert.equal(await write(MEMBER, R, { ...RSVP_OK, answer: "no", reason: "noia" }), DENIED);
+    assert.equal(await write(MEMBER, R, { ...RSVP_OK, answer: "no", reason: 5 }), DENIED);
+});
+
+const AR = `${W}/altRsvp/${MEMBER}`;
+const ALT_OK = { answer: "si", date: "2026-12-20", time: "20:30", updatedAt: TS };
+
+test("altRsvp: ognuno risponde per sé, i membri leggono", { skip }, async () => {
+    assert.equal(await write(MEMBER, AR, ALT_OK), OK);
+    assert.equal(await write(MEMBER, AR, { ...ALT_OK, answer: "no" }), OK, "cambia idea");
+    assert.equal(await readDoc(ADMIN, AR), OK);
+    assert.equal(await write(ADMIN, AR, ALT_OK), DENIED, "non per un altro");
+    assert.equal(await write(OUTSIDER, `${W}/altRsvp/${OUTSIDER}`, ALT_OK), DENIED);
+    assert.equal(await readDoc(OUTSIDER, AR), DENIED);
+});
+
+test("altRsvp: dati non validi negati", { skip }, async () => {
+    assert.equal(await write(MEMBER, AR, { ...ALT_OK, answer: "forse" }), DENIED, "solo si o no");
+    assert.equal(await write(MEMBER, AR, { ...ALT_OK, date: "domani" }), DENIED);
+    assert.equal(await write(MEMBER, AR, { ...ALT_OK, time: "9" }), DENIED);
+    assert.equal(await write(MEMBER, AR, { ...ALT_OK, updatedAt: "ora" }), DENIED);
+    assert.equal(await write(MEMBER, AR, { ...ALT_OK, extra: 1 }), DENIED);
+});
+
+test("altRsvp: ognuno cancella la sua, chi gestisce anche", { skip }, async () => {
+    await seed(AR, { answer: "si", date: "2026-12-20", time: "20:30", updatedAt: TS });
+    const del = (uid) => fetch(`${BASE}/${AR}`, { method: "DELETE", headers: { Authorization: `Bearer ${tokenFor(uid)}` } }).then(async (r) => { await r.text(); return r.status; });
+    assert.equal(await del(OUTSIDER), DENIED);
+    assert.equal(await del(ADMIN), OK);
+    await seed(AR, { answer: "si", date: "2026-12-20", time: "20:30", updatedAt: TS });
+    assert.equal(await del(MEMBER), OK);
+});
+
+const ALT = { altDate: "2026-12-20", altTime: "20:30" };
+
+test("data alternativa: un membro propone a proprio nome", { skip }, async () => {
+    await seed(W, { startDate: "2026-12-14", proposerUid: ADMIN, movieTitle: "Dune", eventDate: "2026-12-17", eventTime: "21:00", notes: "", status: "in_programma", dateStatus: "confermata", confirmedBy: ADMIN });
+    assert.equal(await update(MEMBER, W, { ...ALT, altBy: MEMBER }), OK);
+});
+
+test("data alternativa: niente proposte a nome di altri, né formati strani", { skip }, async () => {
+    await seed(W, { startDate: "2026-12-14", proposerUid: ADMIN, movieTitle: "Dune", eventDate: "2026-12-17", eventTime: "21:00", notes: "", status: "in_programma", dateStatus: "confermata", confirmedBy: ADMIN });
+    assert.equal(await update(MEMBER, W, { ...ALT, altBy: ADMIN }), DENIED, "a nome di un altro");
+    assert.equal(await update(MEMBER, W, { altDate: "domani", altTime: "20:30", altBy: MEMBER }), DENIED);
+    assert.equal(await update(MEMBER, W, { altDate: "2026-12-20", altTime: "8", altBy: MEMBER }), DENIED);
+    assert.equal(await update(OUTSIDER, W, { ...ALT, altBy: OUTSIDER }), DENIED, "estraneo");
+});
+
+test("data alternativa: non si sovrascrive né si ritira quella di un altro", { skip }, async () => {
+    await seed(W, { startDate: "2026-12-14", proposerUid: ADMIN, movieTitle: "Dune", eventDate: "2026-12-17", eventTime: "21:00", notes: "", status: "in_programma", dateStatus: "confermata", confirmedBy: ADMIN, ...ALT, altBy: ADMIN });
+    assert.equal(await update(MEMBER, W, { altDate: "2026-12-22", altTime: "19:00", altBy: MEMBER }), DENIED, "dirottare");
+    assert.equal(await update(MEMBER, W, { altDate: "", altTime: "", altBy: "" }), DENIED, "ritirare quella altrui");
+    assert.equal(await update(ADMIN, W, { altDate: "", altTime: "", altBy: "" }), OK, "chi propone ritira");
+});
+
+test("data alternativa: cambiando la data della serata la proposta si azzera", { skip }, async () => {
+    await seed(W, { startDate: "2026-12-14", proposerUid: ADMIN, movieTitle: "Dune", eventDate: "2026-12-17", eventTime: "21:00", notes: "", status: "in_programma", dateStatus: "confermata", confirmedBy: ADMIN, ...ALT, altBy: ADMIN });
+    assert.equal(await update(MEMBER, W, { eventDate: "2026-12-19", dateStatus: "proposta", confirmedBy: "", altDate: "", altTime: "", altBy: "" }), OK);
+});
+
+test("data alternativa: chi gestisce decide e svuota", { skip }, async () => {
+    await seed(W, { startDate: "2026-12-14", proposerUid: MEMBER, movieTitle: "Dune", eventDate: "2026-12-17", eventTime: "21:00", notes: "", status: "in_programma", dateStatus: "confermata", confirmedBy: ADMIN, ...ALT, altBy: MEMBER });
+    assert.equal(await update(ADMIN, W, { eventDate: "2026-12-20", eventTime: "20:30", altDate: "", altTime: "", altBy: "" }), OK);
+});
+
+// "già visto": il consenso è nel profilo, solo booleano. L'username va scritto insieme (come fa l'app).
+async function saveProfile(uid, name, extra) {
+    const doc = `${BASE.split("/v1/")[1]}`;
+    const res = await fetch(`${BASE}:commit`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${tokenFor(uid)}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+            writes: [
+                { update: { name: `${doc}/usernames/${name.toLowerCase()}`, fields: toFields({ uid }) } },
+                { update: { name: `${doc}/users/${uid}`, fields: toFields({ name, nameKey: name.toLowerCase(), updatedAt: TS, ...extra }) } }
+            ]
+        })
+    });
+    await res.text();
+    return res.status;
+}
+
+test("profilo: shareSeen solo booleano", { skip }, async () => {
+    assert.equal(await saveProfile(MEMBER, "Marco", { shareSeen: true }), OK);
+    assert.equal(await saveProfile(MEMBER, "Marco", { shareSeen: false }), OK);
+    assert.equal(await saveProfile(MEMBER, "Marco", { shareSeen: "si" }), DENIED);
+    assert.equal(await saveProfile(MEMBER, "Marco", { shareSeen: true, extra: 1 }), DENIED);
+});
