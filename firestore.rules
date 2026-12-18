@@ -4,11 +4,12 @@ rules_version = '2';
 // (oppure incollandole in Firebase Console > Firestore Database > Regole).
 //
 // Struttura dati:
-//   users/{uid}                         name (username), nameKey (username minuscolo)
+//   users/{uid}                         name (username), nameKey (username minuscolo), shareSeen (true = conto nei "già visto" del club)
 //   users/{uid}/savedSuggestions/{tmdbId}  consigli con descrizione salvati dall'utente (solo suoi)
 //   users/{uid}/notifications/settings     scelte sulle notifiche e token dei dispositivi (solo suoi)
 //   users/{uid}/watchlist/{tmdbId}      "La mia lista": film da vedere e visti (solo suoi)
-//   rooms/{roomId}/weeks/{weekId}/rsvp/{uid}  risposte "Ci sei?" alla data proposta
+//   rooms/{roomId}/weeks/{weekId}/rsvp/{uid}  risposte "Ci sei?" alla data proposta (e, facoltativo, il motivo: visto / data)
+//   rooms/{roomId}/weeks/{weekId}/altRsvp/{uid}  risposte "Va bene / Non va bene" a una data alternativa
 //   usernames/{nameKey}                 uid: tiene gli username unici
 //   rooms/{roomId}                      clubName, members [uid in ordine di rotazione], admins [uid dei subadmin],
 //                                       joinsClosed (true = nessuno entra più con i link), blocked [uid che non possono rientrare]
@@ -66,7 +67,8 @@ service cloud.firestore {
       // deve esistere usernames/{nome minuscolo} che punta a questo utente: così due persone
       // non possono avere lo stesso username.
       allow create, update: if ((signedIn() && request.auth.uid == userId) || isSuperAdmin())
-        && request.resource.data.keys().hasOnly(['name', 'nameKey', 'updatedAt'])
+        && request.resource.data.keys().hasOnly(['name', 'nameKey', 'updatedAt', 'shareSeen'])
+        && request.resource.data.get('shareSeen', false) is bool
         && validUsername(request.resource.data.name)
         && request.resource.data.nameKey == request.resource.data.name.lower()
         && getAfter(usernamePath(request.resource.data.nameKey)).data.uid == userId;
@@ -301,6 +303,9 @@ service cloud.firestore {
             && (d.get('eventTime', '') == '' || d.get('eventTime', '').matches('^[0-9]{2}:[0-9]{2}$'))
             && d.get('dateStatus', '') in ['', 'proposta', 'confermata']
             && d.get('confirmedBy', '') is string && d.get('confirmedBy', '').size() <= 128
+            && (d.get('altDate', '') == '' || d.get('altDate', '').matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))
+            && (d.get('altTime', '') == '' || d.get('altTime', '').matches('^[0-9]{2}:[0-9]{2}$'))
+            && d.get('altBy', '') is string && d.get('altBy', '').size() <= 128
             && validTmdbFields(d);
         }
 
@@ -312,6 +317,19 @@ service cloud.firestore {
           return (!changed.hasAny(['eventDate', 'eventTime', 'dateStatus'])
               || request.resource.data.get('dateStatus', '') in ['', 'proposta'])
             && (!changed.hasAny(['confirmedBy']) || request.resource.data.get('confirmedBy', '') == '');
+        }
+
+        // Una data alternativa la propone o la ritira un membro, a nome suo: non può toccare quella di un altro
+        // (la proposta si azzera da sola se qualcuno cambia la data della serata).
+        // Lo spostamento vero (e la decisione finale) li fa il servizio Cloudflare, o chi gestisce la stanza.
+        function memberAltOk() {
+          let changed = request.resource.data.diff(resource.data).affectedKeys();
+          return !changed.hasAny(['altDate', 'altTime', 'altBy'])
+            || (request.resource.data.get('altBy', '') == request.auth.uid
+                && (resource.data.get('altDate', '') == '' || resource.data.get('altBy', '') == request.auth.uid))
+            || (request.resource.data.get('altDate', '') == '' && request.resource.data.get('altBy', '') == ''
+                && (resource.data.get('altBy', '') == request.auth.uid
+                    || changed.hasAny(['eventDate', 'eventTime'])));
         }
 
         allow read: if canView();
@@ -328,8 +346,10 @@ service cloud.firestore {
           || (isMember()
             && request.resource.data.diff(resource.data).affectedKeys()
                  .hasOnly(['movieTitle', 'eventDate', 'eventTime', 'notes', 'status', 'updatedAt', 'updatedBy',
-                          'tmdbId', 'posterPath', 'releaseYear', 'genres', 'dateStatus', 'confirmedBy'])
+                          'tmdbId', 'posterPath', 'releaseYear', 'genres', 'dateStatus', 'confirmedBy',
+                          'altDate', 'altTime', 'altBy'])
             && memberDateOk()
+            && memberAltOk()
             && validWeekFields(request.resource.data));
 
         allow delete: if canManage();
@@ -339,8 +359,23 @@ service cloud.firestore {
         match /rsvp/{userId} {
           allow read: if canView();
           allow create, update: if isMember() && request.auth.uid == userId
-            && request.resource.data.keys().hasOnly(['answer', 'date', 'time', 'updatedAt'])
+            && request.resource.data.keys().hasOnly(['answer', 'date', 'time', 'updatedAt', 'reason'])
             && request.resource.data.answer in ['si', 'no', 'forse']
+            && request.resource.data.get('reason', '') in ['', 'visto', 'data']
+            && request.resource.data.date is string && request.resource.data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+            && request.resource.data.time is string
+            && (request.resource.data.time == '' || request.resource.data.time.matches('^[0-9]{2}:[0-9]{2}$'))
+            && request.resource.data.updatedAt is timestamp;
+          allow delete: if (signedIn() && request.auth.uid == userId) || canManage();
+        }
+
+        // Risposte a una data alternativa: "Va bene" (si) o "Non va bene" (no), una per membro.
+        // Ricordano la data e l'ora a cui si riferiscono, come le risposte "Ci sei?".
+        match /altRsvp/{userId} {
+          allow read: if canView();
+          allow create, update: if isMember() && request.auth.uid == userId
+            && request.resource.data.keys().hasOnly(['answer', 'date', 'time', 'updatedAt'])
+            && request.resource.data.answer in ['si', 'no']
             && request.resource.data.date is string && request.resource.data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
             && request.resource.data.time is string
             && (request.resource.data.time == '' || request.resource.data.time.matches('^[0-9]{2}:[0-9]{2}$'))

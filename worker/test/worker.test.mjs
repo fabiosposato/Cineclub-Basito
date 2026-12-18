@@ -761,8 +761,9 @@ let pushes;
 let removed;
 let oauthCalls;
 let patches;
+let updates;
 function setupNotify() {
-    pushes = []; removed = []; oauthCalls = 0; patches = [];
+    pushes = []; removed = []; oauthCalls = 0; patches = []; updates = [];
     fsData = {
         "rooms/r1": { clubName: "Amici", members: ["utente-123", "marco", "giulia", "luca"] },
         "rooms/r1/weeks/w1": { startDate: "2026-12-14", proposerUid: "utente-123", movieTitle: "Dune", eventDate: "2026-12-17", eventTime: "21:00", status: "in_programma" },
@@ -795,7 +796,7 @@ globalThis.fetch = async (input, init = {}) => {
             return fsData[path] ? fsDoc(path, fsData[path]) : { missing: name };
         }));
     }
-    if (url.includes("/rsvp?pageSize")) {
+    if (/\/(rsvp|altRsvp)\?pageSize/.test(url)) {
         const prefix = url.slice(url.indexOf("/documents/") + 11, url.indexOf("?")) + "/";
         const documents = Object.keys(fsData).filter((k) => k.startsWith(prefix)).map((k) => fsDoc(k, fsData[k]).found);
         return jsonResponse({ documents });
@@ -809,7 +810,18 @@ globalThis.fetch = async (input, init = {}) => {
         return jsonResponse({});
     }
     if (url.endsWith(":commit")) {
-        removed.push(JSON.parse(init.body).writes[0].transform);
+        const writes = JSON.parse(init.body).writes;
+        if (writes[0].transform) {
+            removed.push(writes[0].transform);
+            return jsonResponse({});
+        }
+        // Scritture "update": con updateMask cambiano solo quei campi, senza sostituiscono il documento.
+        for (const w of writes) {
+            const path = w.update.name.slice(FS.length + 1);
+            const plain = Object.fromEntries(Object.entries(w.update.fields).map(([k, v]) => [k, v.stringValue ?? v.timestampValue]));
+            fsData[path] = w.updateMask ? { ...(fsData[path] || {}), ...plain } : plain;
+            updates.push({ path, mask: w.updateMask?.fieldPaths || null });
+        }
         return jsonResponse({});
     }
     if (url.startsWith("https://fcm.googleapis.com/")) {
@@ -1044,7 +1056,7 @@ globalThis.fetch = async (input, init = {}) => {
         if (authDeleteStatus !== 200) return jsonResponse({ error: { message: "PERMISSION_DENIED" } }, authDeleteStatus);
         return jsonResponse({ kind: "identitytoolkit#DeleteAccountResponse" });
     }
-    if (url.endsWith(":commit") && authDeletes) {
+    if (url.endsWith(":commit") && authDeletes && !JSON.parse(init.body).writes.some((w) => w.update)) {
         commits.push(...JSON.parse(init.body).writes);
         return jsonResponse({});
     }
@@ -1182,4 +1194,180 @@ test("/admin/notify-status: richieste non valide", async () => {
     assert.equal((await post("/admin/notify-status", { uids: ["../x"] }, { token, e })).status, 400);
     assert.equal((await post("/admin/notify-status", { uids: Array.from({ length: 201 }, (_, i) => `u${i}`) }, { token, e })).status, 400);
     assert.deepEqual((await post("/admin/notify-status", { uids: [] }, { token, e })).body, { status: {} });
+});
+
+// --- Spostare una serata confermata (/alt, /notify "alt") e conteggio dei già visto ---------------------
+
+const asUser = async (sub) => signToken(claims({ sub, user_id: sub }));
+
+// Serata confermata di Fabio (proposer): Fabio e Marco ci sono, Giulia non riesce e propone venerdì 18 alle 21:30, Luca non ha risposto.
+function setupAlt() {
+    setupNotify();
+    fsData["rooms/r1"].admins = ["luca"];
+    fsData["rooms/r1/weeks/w1"] = {
+        ...fsData["rooms/r1/weeks/w1"], dateStatus: "confermata",
+        altDate: "2026-12-18", altTime: "21:30", altBy: "giulia"
+    };
+    fsData["users/giulia"] = { name: "Giulia" };
+    fsData["users/utente-123/notifications/settings"] = { film: true, date: true, seen: false, tokens: ["tok-fabio"] };
+    fsData["rooms/r1/weeks/w1/rsvp/utente-123"] = { answer: "si", date: "2026-12-17", time: "21:00" };
+    fsData["rooms/r1/weeks/w1/rsvp/marco"] = { answer: "si", date: "2026-12-17", time: "21:00" };
+    fsData["rooms/r1/weeks/w1/rsvp/giulia"] = { answer: "no", date: "2026-12-17", time: "21:00", reason: "data" };
+}
+const altAnswer = (uid, answer) => { fsData[`rooms/r1/weeks/w1/altRsvp/${uid}`] = { answer, date: "2026-12-18", time: "21:30" }; };
+const altCheck = (sub, e, extra = {}) => asUser(sub).then((token) => post("/alt", { roomId: "r1", weekId: "w1", action: "check", ...extra }, { token, e }));
+
+test("/notify alt: la proposta la sa solo chi aveva detto 'Ci sono', una volta sola e solo da chi l'ha fatta", async () => {
+    setupAlt();
+    const e = notifyEnv();
+    const res = await post("/notify", { roomId: "r1", weekId: "w1", kinds: ["alt"] }, { token: await asUser("giulia"), e });
+    assert.equal(res.status, 200);
+    const tokens = pushes.map((m) => m.token).sort();
+    assert.deepEqual(tokens, ["tok-fabio", "tok-marco-1", "tok-marco-2"], "Fabio e Marco, non Giulia né Luca");
+    const data = pushes[0].webpush.data;
+    assert.equal(data.title, "🔄 Giulia propone di spostare la serata a venerdì 18 dicembre alle 21:30");
+    assert.equal(data.body, "Ti va bene? · «Dune» · Amici");
+    assert.ok(!data.rsvp, "niente pulsanti: si risponde dall'app");
+    pushes = [];
+    await post("/notify", { roomId: "r1", weekId: "w1", kinds: ["alt"] }, { token: await asUser("giulia"), e });
+    assert.equal(pushes.length, 0, "la stessa proposta non si manda due volte");
+    const other = await post("/notify", { roomId: "r1", weekId: "w1", kinds: ["alt"] }, { token: await asUser("marco"), e });
+    assert.deepEqual(other.body, { sent: 0 }, "non la manda chi non l'ha proposta");
+    const fake = await post("/notify", { roomId: "r1", weekId: "w1", kinds: ["moved"] }, { token: await asUser("giulia"), e });
+    assert.equal(fake.status, 400, "'moved' e 'altno' non si chiedono dal sito");
+});
+
+test("/alt: aspetta chi non ha risposto; quando tutti quelli che c'erano accettano la serata si sposta e lo sanno tutti", async () => {
+    setupAlt();
+    const e = notifyEnv();
+    altAnswer("marco", "si");
+    const wait = await altCheck("marco", e);
+    assert.deepEqual(wait.body, { ok: true, state: "waiting", yes: 1, no: 0, waiting: 1 });
+    assert.equal(fsData["rooms/r1/weeks/w1"].eventDate, "2026-12-17", "non si sposta ancora");
+
+    altAnswer("utente-123", "si");
+    const done = await altCheck("utente-123", e);
+    assert.equal(done.body.state, "moved");
+    const week = fsData["rooms/r1/weeks/w1"];
+    assert.deepEqual([week.eventDate, week.eventTime, week.altDate, week.altTime, week.altBy], ["2026-12-18", "21:30", "", "", ""]);
+    assert.equal(week.dateStatus, "confermata", "resta confermata");
+    for (const uid of ["utente-123", "marco", "giulia"]) {
+        const r = fsData[`rooms/r1/weeks/w1/rsvp/${uid}`];
+        assert.deepEqual([r.answer, r.date, r.time, r.reason], ["si", "2026-12-18", "21:30", undefined], `${uid}: 'Ci sono' sulla nuova data, senza vecchio motivo`);
+    }
+    assert.equal(fsData["rooms/r1/weeks/w1/rsvp/luca"], undefined, "chi non aveva risposto non viene toccato");
+    const tokens = pushes.map((m) => m.token).sort();
+    assert.deepEqual(tokens, ["tok-giulia", "tok-marco-1", "tok-marco-2"], "a tutti tranne chi ha fatto l'ultima risposta");
+    assert.equal(pushes[0].webpush.data.title, "📅 Serata spostata: venerdì 18 dicembre alle 21:30");
+    assert.equal(pushes[0].webpush.data.silent, "0");
+
+    pushes = [];
+    const again = await altCheck("marco", e);
+    assert.deepEqual(again.body, { ok: true, state: "none" }, "proposta chiusa: niente da rifare né da notificare");
+    assert.equal(pushes.length, 0);
+});
+
+test("/alt: se uno dei presenti rifiuta non si sposta; lo sanno solo chi ha proposto il film e gli admin, una volta sola", async () => {
+    setupAlt();
+    fsData["users/luca/notifications/settings"] = { film: true, date: true, seen: false, tokens: ["tok-luca"] };
+    fsData["rooms/r1/weeks/w1/rsvp/luca"] = { answer: "si", date: "2026-12-17", time: "21:00" };
+    const e = notifyEnv();
+    altAnswer("utente-123", "si");
+    altAnswer("marco", "no");
+    const res = await altCheck("marco", e);
+    assert.equal(res.body.state, "disputed");
+    assert.deepEqual([res.body.yes, res.body.no, res.body.waiting], [1, 1, 1], "Fabio sì, Marco no, Luca non ha ancora risposto");
+    assert.equal(fsData["rooms/r1/weeks/w1"].eventDate, "2026-12-17", "non si sposta");
+    assert.equal(fsData["rooms/r1/weeks/w1"].altDate, "2026-12-18", "la proposta resta aperta");
+    assert.deepEqual(pushes.map((m) => m.token).sort(), ["tok-fabio", "tok-luca"], "Fabio (ha proposto il film) e Luca (admin)");
+    assert.equal(pushes[0].webpush.data.title, "⚠️ Spostamento a venerdì 18 dicembre alle 21:30: qualcuno non può");
+    pushes = [];
+    await altCheck("luca", e);
+    assert.equal(pushes.length, 0, "una volta sola per proposta");
+});
+
+test("/alt: decide chi ha proposto il film, un admin o il super admin; un altro membro no", async () => {
+    setupAlt();
+    const e = notifyEnv({ SUPER_ADMIN_EMAIL: "capo@example.com" });
+    altAnswer("utente-123", "si");
+    altAnswer("marco", "no");
+    const denied = await asUser("marco").then((token) => post("/alt", { roomId: "r1", weekId: "w1", action: "decide", decision: "move" }, { token, e }));
+    assert.equal(denied.status, 403);
+    assert.equal(fsData["rooms/r1/weeks/w1"].eventDate, "2026-12-17");
+
+    const keep = await asUser("luca").then((token) => post("/alt", { roomId: "r1", weekId: "w1", action: "decide", decision: "keep" }, { token, e }));
+    assert.equal(keep.body.state, "kept");
+    assert.deepEqual([fsData["rooms/r1/weeks/w1"].eventDate, fsData["rooms/r1/weeks/w1"].altDate, fsData["rooms/r1/weeks/w1"].altBy], ["2026-12-17", "", ""], "admin: resta la data vecchia");
+    assert.equal(fsData["rooms/r1/weeks/w1/rsvp/marco"].date, "2026-12-17", "le risposte restano come erano");
+
+    // Seconda proposta, stavolta decide chi ha proposto il film: sposta anche con un rifiuto.
+    Object.assign(fsData["rooms/r1/weeks/w1"], { altDate: "2026-12-19", altTime: "20:00", altBy: "giulia" });
+    fsData["rooms/r1/weeks/w1/altRsvp/marco"] = { answer: "no", date: "2026-12-19", time: "20:00" };
+    const move = await post("/alt", { roomId: "r1", weekId: "w1", action: "decide", decision: "move" }, { token: await signToken(), e });
+    assert.equal(move.body.state, "moved");
+    assert.deepEqual([fsData["rooms/r1/weeks/w1"].eventDate, fsData["rooms/r1/weeks/w1"].eventTime], ["2026-12-19", "20:00"]);
+    assert.equal(fsData["rooms/r1/weeks/w1/rsvp/marco"].answer, "si", "chi c'era resta 'Ci sono' sulla nuova data, come prevede la regola");
+});
+
+test("/alt: nessuno aveva detto 'Ci sono' -> decide chi ha proposto il film; richieste non valide", async () => {
+    setupAlt();
+    delete fsData["rooms/r1/weeks/w1/rsvp/utente-123"];
+    delete fsData["rooms/r1/weeks/w1/rsvp/marco"];
+    const e = notifyEnv();
+    const res = await altCheck("giulia", e);
+    assert.equal(res.body.state, "nobody");
+    assert.equal(fsData["rooms/r1/weeks/w1"].eventDate, "2026-12-17");
+    assert.deepEqual(pushes.map((m) => m.token), ["tok-fabio"], "lo sa chi ha proposto il film");
+
+    const stranger = await altCheck("estraneo", e);
+    assert.equal(stranger.status, 403);
+    const bad = await asUser("marco").then((token) => post("/alt", { roomId: "r1", weekId: "w1", action: "boh" }, { token, e }));
+    assert.equal(bad.status, 400);
+    const noDecision = await asUser("luca").then((token) => post("/alt", { roomId: "r1", weekId: "w1", action: "decide" }, { token, e }));
+    assert.equal(noDecision.status, 400);
+    const unauth = await post("/alt", { roomId: "r1", weekId: "w1", action: "check" }, { e });
+    assert.equal(unauth.status, 401);
+    const get = await call("/alt", { token: await signToken() });
+    assert.equal(get.status, 405);
+
+    fsData["rooms/r1/weeks/w1"].dateStatus = "proposta";
+    const notConfirmed = await altCheck("marco", e);
+    assert.deepEqual(notConfirmed.body, { ok: true, state: "none" }, "si sposta solo una serata già confermata");
+});
+
+test("/seen-count: solo un numero, da liste condivise e voti 'già visto', senza chi chiede e senza doppi", async () => {
+    setupAlt();
+    const e = notifyEnv();
+    fsData["users/marco"] = { name: "Marco", shareSeen: true };
+    fsData["users/marco/watchlist/603"] = { title: "Matrix", seen: true };
+    fsData["users/giulia"] = { name: "Giulia", shareSeen: false };             // non condivide: la sua lista non si guarda
+    fsData["users/giulia/watchlist/603"] = { title: "Matrix", seen: true };
+    fsData["users/luca"] = { name: "Luca", shareSeen: true };
+    fsData["users/luca/watchlist/603"] = { title: "Matrix", seen: false };     // condivide ma non l'ha visto
+    fsData["users/utente-123"] = { name: "Fabio", shareSeen: true };
+    fsData["users/utente-123/watchlist/603"] = { title: "Matrix", seen: true };  // chi chiede non si conta
+    const token = await signToken();
+    const listOnly = await post("/seen-count", { roomId: "r1", tmdbId: 603 }, { token, e });
+    assert.deepEqual(listOnly.body, { count: 1 }, "solo Marco");
+
+    fsData["rooms/r1/weeks/w1/rsvp/luca"] = { answer: "no", date: "2026-12-17", time: "21:00", reason: "visto" };
+    fsData["rooms/r1/weeks/w1/rsvp/marco"] = { answer: "forse", date: "2026-12-17", time: "21:00", reason: "visto" };   // già contato dalla lista
+    fsData["rooms/r1/weeks/w1/rsvp/giulia"] = { answer: "si", date: "2026-12-17", time: "21:00", reason: "visto" };    // un "sì" non conta come già visto
+    const both = await post("/seen-count", { roomId: "r1", weekId: "w1", tmdbId: 603 }, { token, e });
+    assert.deepEqual(both.body, { count: 2 }, "Marco una volta sola, più Luca dal voto");
+    const votesOnly = await post("/seen-count", { roomId: "r1", weekId: "w1" }, { token, e });
+    assert.deepEqual(votesOnly.body, { count: 2 });
+    assert.ok(!JSON.stringify(both.body).includes("marco"), "mai i nomi");
+});
+
+test("/seen-count: non membri 403, richieste non valide 400, senza token 401", async () => {
+    setupAlt();
+    const e = notifyEnv();
+    assert.equal((await post("/seen-count", { roomId: "r1", tmdbId: 603 }, { token: await asUser("estraneo"), e })).status, 403);
+    const token = await signToken();
+    for (const body of [{}, { roomId: "r1" }, { roomId: "r1", tmdbId: "603" }, { roomId: "r1", tmdbId: -1 }, { roomId: "r/1", tmdbId: 603 }, { roomId: "r1", weekId: "a/b" }]) {
+        assert.equal((await post("/seen-count", body, { token, e })).status, 400, JSON.stringify(body));
+    }
+    assert.equal((await post("/seen-count", { roomId: "r1", tmdbId: 603 }, { e })).status, 401);
+    assert.equal((await post("/seen-count", { roomId: "nessuna", tmdbId: 603 }, { token, e })).status, 404);
 });

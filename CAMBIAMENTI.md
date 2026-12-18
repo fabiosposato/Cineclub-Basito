@@ -5,6 +5,55 @@ L'ultimo giro di lavoro è sul branch `notifiche`; più sotto ci sono i giri pre
 
 ---
 
+## Spostare una serata, "già visto" e voti più chiari
+
+### Cosa c'è di nuovo
+- **Perché non ci sei:** dopo "Forse" o "No" compare, senza obbligo, "Perché?": **Ho già visto il film** oppure
+  **Non riesco quella sera**. Il voto non cambia; si può dire anche dopo, e lo stesso tocco due volte toglie il motivo.
+- **Data alternativa** (solo su una serata già confermata): da "Non riesco quella sera", o da **Proponi un'altra
+  data**, si sceglie un altro giorno e un'altra ora. La proposta arriva a chi aveva detto "Ci sono"; rispondono
+  **Va bene** / **Non va bene**. Chi propone accetta di suo.
+  - **Se accettano tutti** la serata si sposta da sola e lo sanno tutti. Chi c'era resta "Ci sono" sulla nuova data;
+    gli altri (Forse, No) e chi non aveva risposto votano la data nuova.
+  - **Se anche uno solo rifiuta** (o nessuno aveva detto "Ci sono") la proposta resta aperta e decide chi ha proposto
+    il film di quella settimana, oppure un admin / il super admin: **Sposta lo stesso** o **Tieni la data vecchia**.
+    Chi decide riceve una notifica (una volta sola).
+  - Chi propone può **ritirarla**; se qualcuno cambia la data della serata a mano la proposta cade. Una sola
+    proposta aperta per serata.
+- **Quanti hanno già visto il film:** chi propone vede solo un numero ("2 persone hanno già visto questo film"), mai i
+  nomi. Conta chi ha risposto "Ho già visto il film" e chi ha acceso, nel **Profilo**, "Conta anche i film che ho segnato
+  come visti nella mia lista" (spento di base): le liste restano private, il conteggio lo fa il servizio Cloudflare e
+  restituisce solo il totale. Scegliendo un film compare anche "Il club l'ha già visto: sett. N" se è già successo.
+- **Voti ai film:** di base si apre il film della serata in corso. Il voto si apre all'ora della serata e si chiude
+  all'ora della serata successiva (se non ha ancora una data resta aperto); è aperto un solo film per volta. Dopo la
+  chiusura il film passa nell'**Archivio**, in sola lettura (si vedono le pagelle). Admin e super admin possono
+  modificare anche l'archivio. Se la serata si sposta, si sposta anche la chiusura.
+
+### Cosa devi fare tu (in quest'ordine, da computer)
+1. **Regole di Firebase:** incolla `firestore.rules` nella console e **Pubblica**. Serve per il motivo del voto, le
+   risposte alla data alternativa e l'impostazione "già visto". Prima di farlo, le novità non funzionano.
+2. **Worker su Cloudflare:** incolla `worker/index.js` e **Deploy**. Serve allo spostamento automatico, alla decisione
+   finale e al conteggio dei "già visto". Se manca, tutto il resto funziona e le risposte restano salvate, ma la serata
+   non si sposta da sola.
+
+Se unisci prima del passo 1, le funzioni nuove mostrano "non salvato"; il resto dell'app non si rompe.
+
+### Come l'abbiamo provata
+- **Worker (test automatici):** 14 test nuovi: proposta notificata solo a chi c'era, una volta sola e solo da chi l'ha
+  fatta; spostamento quando tutti accettano (risposte riscritte, notifica a tutti); rifiuto -> decidono solo
+  proponente del film / admin / super admin; nessuno aveva detto sì; richieste non valide; conteggio dei "già visto"
+  senza doppi e senza nomi.
+- **Logica (test automatici):** motivi, conteggio della data alternativa, finestra di apertura e chiusura dei voti
+  (all'ora esatta, al minuto prima, serata spostata, settimane vecchie senza data).
+- **App nel browser (run14):** riquadro all'apertura, risposta, decisione, motivi, proposta e ritiro, cambio data che
+  azzera la proposta, selettore dei voti (aperto/archivio), admin sull'archivio, interruttore nel Profilo, avviso alla
+  scelta del film; console pulita.
+- **Non verificato qui:** le regole di Firebase non si possono provare senza l'emulatore (le ho riviste a mano). Il
+  blocco dei voti dopo la chiusura è nell'app, non nelle regole: chi modifica l'app a mano potrebbe ancora scrivere un
+  voto; per un gruppo di amici basta.
+
+---
+
 ## Letterboxd: importa ed esporta
 
 ### Cosa c'è di nuovo

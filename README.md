@@ -170,7 +170,9 @@ js/tmdb.js            ricerca dei film, copertine e scheda film (parla con il se
 js/consigliami.js     scheda Consigliami, blocco "Per te"
 js/consigli-logica.js logica pura dei consigli: titoli normalizzati, film che sbloccano, esclusioni
 js/notifiche.js       notifiche push: attivazione per dispositivo, scelte, richiesta di invio dopo un salvataggio
-js/serate.js          date da confermare: risposte sulle card, riquadro "Ci sei?", conferma di chi gestisce
+js/serate.js          date da confermare: risposte sulle card, riquadro "Ci sei?", conferma di chi gestisce, motivo del
+                      voto, data alternativa, numero dei "già visto"
+js/voti-logica.js     quando si apre e si chiude il voto di un film (solo logica, provata dai test)
 js/serate-logica.js   logica pura delle date da confermare (stato, conteggio, soglia della metà)
 js/firebase-config.js config Firebase, email del super admin, stanza originale, emulatori, WORKER_URL
 css/input.css         sorgente Tailwind (tema e componenti)
@@ -203,7 +205,11 @@ rooms/{stanza}/invites/{codice}       inviti (scadenza, revocato, nome della sta
 rooms/{stanza}/weeks/{id}             settimane: data di inizio, turno, film, giorno e ora, note, stato
                                       e, se il film è scelto da TMDB, tmdbId, posterPath, releaseYear, genres;
                                       dateStatus ('proposta' | 'confermata') e confirmedBy (uid, o 'auto')
-rooms/{stanza}/weeks/{id}/rsvp/{uid}  risposta "Ci sei?": answer (si | no | forse), date e time a cui si riferisce
+rooms/{stanza}/weeks/{id}/rsvp/{uid}  risposta "Ci sei?": answer (si | no | forse), date e time a cui si riferisce,
+                                      reason facoltativo (visto | data)
+rooms/{stanza}/weeks/{id}/altRsvp/{uid}  risposta a una data alternativa: answer (si | no), date e time della proposta
+                                      (la proposta è su weeks/{id}: altDate, altTime, altBy)
+users/{uid}                           name, nameKey e shareSeen (conta nei "già visto" del club, spento di base)
 rooms/{stanza}/ratings/{week_uid}     un voto per persona per settimana
 ```
 
@@ -271,7 +277,9 @@ Endpoint: `GET /` (prova, senza accesso), `GET /search?q=` (massimo 8 film), `GE
 da più film, poi a turno da ciascun film, senza guardare i voti; massimo 20), `POST /suggest` (descrizione in
 testo → IA → TMDB → 3 film; conta nel limite di 3 al giorno), `POST /notify` (dopo un salvataggio: avvisa gli
 altri membri), `POST /rsvp` (dopo una risposta "Ci sei?": conferma la data quando i sì arrivano ad almeno metà dei
-membri). Gli errori sono JSON `{ "error": codice }`. La guida passo per passo è in
+membri), `POST /alt` (data alternativa: controlla le risposte e sposta la serata se accettano tutti quelli che c'erano;
+"decide" è la scelta di chi ha proposto il film o di un admin), `POST /seen-count` (quante persone hanno già visto un
+film: solo il numero). Gli errori sono JSON `{ "error": codice }`. La guida passo per passo è in
 [`worker/GUIDA-CLOUDFLARE.md`](worker/GUIDA-CLOUDFLARE.md). Quando `worker/index.js` cambia, va incollato di nuovo
 nell'editor di Cloudflare.
 

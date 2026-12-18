@@ -38,6 +38,7 @@ import {
 import { firebaseConfig, SUPER_ADMIN_EMAIL, LEGACY_ROOM_ID, EMULATORS } from "./firebase-config.js";
 import { initSerate, syncSerate, stopSerate, dateBlockHtml, answerOwnProposal, skipPopupFor, onRsvpModalClosed, serateActions } from "./serate.js";
 import { nextDateStatus } from "./serate-logica.js";
+import { votableList, defaultVoteWeek, votingStatus, canVoteOn, closesAt, sortWeeks } from "./voti-logica.js";
 import { initNotifiche, watchNotificationSettings, stopNotificationSettings, renderNotifyBox, changedKinds, notifyOthers, notificheActions } from "./notifiche.js";
 import { initLista, watchList, stopList, renderList, syncClubSeen, renderProposeStrip, onImportClosed, onItemModalClosed, listaActions } from "./lista.js";
 import { initConsigliami, renderConsigliami, renderSuggestBox, renderSavedSuggestions, clearSuggestResults, consigliamiActions } from "./consigliami.js";
@@ -408,6 +409,21 @@ function eventLabel(week) {
     const day = fromYmd(week.eventDate).toLocaleDateString("it-IT", { weekday: "long", day: "numeric", month: "long" });
     const text = day.charAt(0).toUpperCase() + day.slice(1);
     return isHm(week.eventTime) ? `${text}, ore ${week.eventTime}` : text;
+}
+
+// Adesso, ora locale, come AAAA-MM-GGTHH:MM (per aprire e chiudere i voti).
+function nowKey() {
+    const d = new Date();
+    const p = (n) => String(n).padStart(2, "0");
+    return `${toYmd(d)}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+// Fino a quando si vota un film: l'ora della serata successiva.
+function voteCloseLabel(week) {
+    const end = closesAt(week, sortWeeks(state.weeks));
+    if (!end) return "alla prossima serata";
+    const [date, time] = end.split("T");
+    return eventLabel({ eventDate: date, eventTime: time === "00:00" ? "" : time }).toLowerCase();
 }
 
 // ---------------------------------------------------------------------------
@@ -1045,7 +1061,7 @@ function weekCard(week, number, isCurrent) {
             <span class="text-[11px] text-zinc-500">${stats.count ? `Media ${stats.avg.toFixed(1)} su ${stats.count} ${stats.count === 1 ? "voto" : "voti"}` : ""}</span>
             <div class="flex items-center gap-2">
                 ${isSuperAdmin() && week.status !== "visto" && (movie || when) ? `<button type="button" data-action="remind-week" data-week="${escapeHtml(week.id)}" title="Rimanda la notifica di questa serata" aria-label="Avvisa di nuovo" class="btn-secondary py-1.5">🔔 Avvisa</button>` : ""}
-                ${week.status === "visto" && movie ? `<button type="button" data-action="jump-to-vote" data-week="${escapeHtml(week.id)}" class="btn-secondary py-1.5 text-amber-400">★ Vota</button>` : ""}
+                ${week.status === "visto" && movie ? `<button type="button" data-action="jump-to-vote" data-week="${escapeHtml(week.id)}" class="btn-secondary py-1.5 text-amber-400">${votingStatus(week, state.weeks, nowKey()) === "open" ? "★ Vota" : "★ Pagelle"}</button>` : ""}
                 ${canEdit ? `<button type="button" data-action="edit-week" data-week="${escapeHtml(week.id)}" class="btn-secondary py-1.5">${movie ? "Modifica" : "+ Proponi film"}</button>` : ""}
             </div>
         </div>
@@ -1099,24 +1115,25 @@ function renderCalendar() {
 function renderVoting() {
     const select = $("vote-week-select");
     const content = $("voting-card-content");
-    const candidates = sortedWeeks().filter(hasMovie).reverse();
+    const now = nowKey();
+    const list = votableList(state.weeks, now);
 
-    if (candidates.length === 0) {
-        select.innerHTML = `<option value="">Nessun film proposto finora</option>`;
+    if (list.length === 0) {
+        select.innerHTML = `<option value="">Nessun film da votare finora</option>`;
         select.disabled = true;
-        content.innerHTML = `<p class="py-6 text-center text-xs text-zinc-400">Quando qualcuno propone un film nel <strong>Calendario</strong> lo trovi qui.</p>`;
+        content.innerHTML = `<p class="py-6 text-center text-xs text-zinc-400">Il voto si apre all'ora della serata. Quando qualcuno propone un film nel <strong>Calendario</strong> lo trovi qui.</p>`;
         return;
     }
     select.disabled = false;
 
-    if (!candidates.some((w) => w.id === state.selectedVoteWeekId)) {
-        const lastSeen = candidates.find((w) => w.status === "visto");
-        state.selectedVoteWeekId = (lastSeen || candidates[0]).id;
+    // Di base il film della serata in corso (l'unico aperto); gli altri sono l'archivio.
+    if (!list.some((x) => x.week.id === state.selectedVoteWeekId)) {
+        state.selectedVoteWeekId = defaultVoteWeek(state.weeks, now).id;
     }
 
-    select.innerHTML = candidates.map((w) => `
+    select.innerHTML = list.map(({ week: w, status }) => `
         <option value="${escapeHtml(w.id)}" ${w.id === state.selectedVoteWeekId ? "selected" : ""}>
-            Sett. ${weekNumber(w.id)} (${escapeHtml(weekLabel(w.startDate))}) · ${escapeHtml(w.movieTitle)}${w.status === "visto" ? "" : " · da vedere"}
+            ${status === "open" ? "🟢 In votazione" : "🔒 Archivio"} · Sett. ${weekNumber(w.id)} (${escapeHtml(weekLabel(w.startDate))}) · ${escapeHtml(w.movieTitle)}
         </option>`).join("");
 
     renderVotingCard();
@@ -1134,6 +1151,9 @@ function renderVotingCard() {
     const stats = weekStats(week.id);
     const members = room().members;
     const ratings = ratingsForWeek(week.id);
+    const now = nowKey();
+    const voteStatus = votingStatus(week, state.weeks, now);
+    const mayVote = canVoteOn(week, state.weeks, now, { manager: manage });
 
     if (!manage || !members.includes(state.voteOnBehalfOf)) {
         state.voteOnBehalfOf = members.includes(uid()) || !manage ? uid() : members[0] || null;
@@ -1149,6 +1169,7 @@ function renderVotingCard() {
                 <div class="min-w-0">
                     <span class="text-[11px] text-zinc-400">Proposto da <strong class="text-amber-400">${escapeHtml(memberName(week.proposerUid))}</strong></span>
                     <h3 class="truncate text-base font-extrabold text-white">${escapeHtml(week.movieTitle)}</h3>
+                    <span class="text-[11px] font-semibold ${voteStatus === "open" ? "text-emerald-400" : "text-zinc-500"}">${voteStatus === "open" ? `🟢 Si vota fino a ${escapeHtml(voteCloseLabel(week))}` : "🔒 Voto chiuso"}</span>
                 </div>
             </div>
             <div class="shrink-0 text-right">
@@ -1159,11 +1180,16 @@ function renderVotingCard() {
 
     let form;
     if (week.status !== "visto") {
-        form = `
+        form = voteStatus === "open"
+            ? `
             <div class="space-y-3 rounded-2xl border border-zinc-800 bg-zinc-950/60 p-4 text-center">
-                <p class="text-xs text-zinc-300">Si vota dopo la visione. Quando avete visto il film, segnatelo come visto e si aprono i voti.</p>
-                ${isMember() || manage ? `<button type="button" data-action="mark-seen" data-week="${escapeHtml(week.id)}" class="btn-secondary py-2 text-emerald-400">Segna come visto ✓</button>` : ""}
-            </div>`;
+                <p class="text-xs text-zinc-300">Si vota dopo la visione. Quando avete visto il film, tocca qui e si aprono i voti.</p>
+                ${isMember() || manage ? `<button type="button" data-action="mark-seen" data-week="${escapeHtml(week.id)}" class="btn-secondary py-2 text-emerald-400">Apri i voti ✓</button>` : ""}
+            </div>`
+            : `<p class="rounded-2xl border border-zinc-800 bg-zinc-950/60 p-4 text-center text-xs text-zinc-400">Questo film non è stato segnato come visto: non ci sono voti.${manage ? " Come admin puoi aprirlo." : ""}</p>
+               ${manage ? `<div class="text-center"><button type="button" data-action="mark-seen" data-week="${escapeHtml(week.id)}" class="btn-secondary py-2 text-emerald-400">Apri i voti ✓</button></div>` : ""}`;
+    } else if (!mayVote) {
+        form = `<p class="rounded-2xl border border-zinc-800 bg-zinc-950/60 p-4 text-center text-xs text-zinc-400">🔒 Il voto di questo film è chiuso: qui sotto trovi le pagelle del gruppo. Chi gestisce la stanza può ancora modificarle.</p>`;
     } else if (!voterUid) {
         form = `<p class="py-3 text-center text-xs text-zinc-400">Nella stanza non c'è ancora nessuno che possa votare.</p>`;
     } else {
@@ -1212,7 +1238,7 @@ function renderVotingCard() {
                     </div>
                     ${r
                         ? `<span class="shrink-0 rounded-lg border border-amber-500/30 bg-amber-500/15 px-2.5 py-1 text-xs font-extrabold text-amber-400">${r.score.toFixed(1)}</span>`
-                        : `<span class="shrink-0 text-[11px] italic text-zinc-500">In attesa</span>`}
+                        : `<span class="shrink-0 text-[11px] italic text-zinc-500">${voteStatus === "open" ? "In attesa" : "Non ha votato"}</span>`}
                 </div>`;
             }).join("")}
         </div>`;
@@ -1427,6 +1453,9 @@ async function saveWeek() {
     // Data fissata o spostata: diventa una proposta da confermare (o confermata, se lo decide chi gestisce).
     const dateUpdate = nextDateStatus(week, update, { manager: canManage(), confirmNow: $("edit-week-confirm").checked, uid: uid() });
     if (dateUpdate) Object.assign(update, dateUpdate);
+    // Se la data cambia mentre c'era una proposta di spostamento, quella proposta non ha più senso.
+    const dateMoved = update.eventDate !== (week.eventDate || "") || update.eventTime !== (week.eventTime || "");
+    if (dateMoved && week.altDate) Object.assign(update, { altDate: "", altTime: "", altBy: "" });
 
     closeModal("edit-week-modal");
     const kinds = changedKinds(week, update);
@@ -1576,6 +1605,7 @@ function clearFutureWeeks() {
 // --- Voti ---------------------------------------------------------------------
 
 async function submitVote(weekId) {
+    if (voteLocked(weekId)) return;
     const voterUid = canManage() ? state.voteOnBehalfOf || uid() : uid();
     const score = parseFloat($("vote-score").value);
     const comment = $("vote-comment").value.trim();
@@ -1597,7 +1627,17 @@ async function submitVote(weekId) {
     }
 }
 
+// Il voto si cambia solo finché il film è aperto; chi gestisce la stanza può sempre.
+function voteLocked(weekId) {
+    const week = state.weeks.find((w) => w.id === weekId);
+    if (!week || canVoteOn(week, state.weeks, nowKey(), { manager: canManage() })) return false;
+    showToast("Il voto di questo film è chiuso.");
+    renderVotingCard();
+    return true;
+}
+
 async function deleteVote(weekId, voterUid) {
+    if (voteLocked(weekId)) return;
     try {
         await deleteDoc(doc(roomCol(state.roomId, "ratings"), `${weekId}_${voterUid}`));
         showToast("Voto rimosso");
@@ -1652,7 +1692,22 @@ function showProfile() {
     $("email-password").value = "";
     showError("email-error", "");
     showError("profile-error", "");
+    $("share-seen").checked = state.me?.shareSeen === true;
     renderNotifyBox();
+}
+
+// "Conta nei già visto del club": un'impostazione sul proprio profilo, spenta di base.
+async function saveShareSeen(on) {
+    const name = state.me?.name;
+    if (!name) return;
+    try {
+        await updateDoc(doc(usersCol, uid()), { name, nameKey: name.toLowerCase(), shareSeen: on, updatedAt: serverTimestamp() });
+        showToast(on ? "Ora conti nei «già visto» del club." : "Non conti più nei «già visto» del club.");
+    } catch (err) {
+        console.error(err);
+        $("share-seen").checked = !on;
+        showToast("Non salvato: controlla la connessione.");
+    }
 }
 
 async function saveProfile() {
@@ -2362,6 +2417,7 @@ $("vote-week-select").addEventListener("change", (e) => {
 
 // Scelta la data, se l'ora è vuota propongo le 21:00.
 $("settings-joins-closed").addEventListener("change", (e) => toggleJoinsClosed(e.target.checked));
+$("share-seen").addEventListener("change", (e) => saveShareSeen(e.target.checked));
 $("edit-week-date").addEventListener("change", (e) => {
     if (e.target.value && !$("edit-week-time").value) $("edit-week-time").value = "21:00";
 });
@@ -2482,6 +2538,14 @@ $("form-create-room").addEventListener("submit", (e) => {
 initTmdb({
     getToken: (forceRefresh) => auth.currentUser ? auth.currentUser.getIdToken(forceRefresh) : Promise.resolve(null),
     getWeek: (weekId) => state.weeks.find((w) => w.id === weekId) || null,
+    getRoomId: () => state.roomId || "",
+    // Il club ha già visto questo film in un'altra serata (già segnata come vista o già passata)?
+    clubSeen: (tmdbId, exceptWeekId) => {
+        const today = toYmd(new Date());
+        const w = sortedWeeks().find((x) => x.tmdbId === tmdbId && x.id !== exceptWeekId
+            && (x.status === "visto" || (x.eventDate && x.eventDate < today)));
+        return w ? `sett. ${weekNumber(w.id)}${w.eventDate ? ` (${eventLabel(w).toLowerCase()})` : ""}` : "";
+    },
     openModal,
     closeModal
 });

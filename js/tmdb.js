@@ -20,6 +20,8 @@ const POSTER_SIZES = { w92: [32, 48], w185: [64, 96], w342: [112, 168] };
 let ctx = {
     getToken: async () => null,     // (forceRefresh) => ID token Firebase
     getWeek: () => null,            // (weekId) => settimana della stanza aperta
+    getRoomId: () => "",            // () => stanza aperta
+    clubSeen: () => "",             // (tmdbId, weekId) => "sett. 3 (giovedì 5 marzo)" se il club l'ha già visto, altrimenti ""
     openModal: () => {},
     closeModal: () => {}
 };
@@ -395,6 +397,32 @@ function choose(index) {
     setStatus("Titolo libero: senza copertina né scheda film.");
 }
 
+// "Già visto": il club l'ha visto in una serata passata, e quante persone l'hanno già visto (solo il numero).
+const seenInfo = { id: 0, club: "", count: 0 };
+
+function loadSeenInfo(id) {
+    seenInfo.id = id;
+    seenInfo.count = 0;
+    try { seenInfo.club = ctx.clubSeen(id, $("edit-week-id")?.value || "") || ""; } catch { seenInfo.club = ""; }
+    const roomId = ctx.getRoomId();
+    if (!roomId || !searchEnabled() || !navigator.onLine) return;
+    api("/seen-count", { body: { roomId, tmdbId: id } })
+        .then((res) => {
+            if (seenInfo.id !== id || !Number.isInteger(res.count)) return;
+            seenInfo.count = res.count;
+            if (search.selection?.tmdbId === id && !$("movie-picked").hidden) showPicked();
+        })
+        .catch(() => { /* senza il numero resta solo l'avviso del club */ });
+}
+
+function seenNoteHtml(id) {
+    if (seenInfo.id !== id) return "";
+    const lines = [];
+    if (seenInfo.club) lines.push(`🎬 Il club l'ha già visto: ${escapeHtml(seenInfo.club)}`);
+    if (seenInfo.count > 0) lines.push(`👀 ${seenInfo.count === 1 ? "1 persona l'ha già visto" : `${seenInfo.count} persone l'hanno già visto`}`);
+    return lines.length ? `<p class="mt-2 space-y-0.5 rounded-lg border border-sky-500/30 bg-sky-500/10 px-2.5 py-1.5 text-[11px] leading-relaxed text-sky-200">${lines.join("<br>")}</p>` : "";
+}
+
 function pick(result) {
     cancelPending();
     closeList();
@@ -408,6 +436,7 @@ function pick(result) {
     };
     $("edit-week-movie").value = result.title;
     setStatus("");
+    loadSeenInfo(result.id);
     showPicked();
     // I generi arrivano dai dettagli: li chiedo subito, così sono pronti quando si salva.
     const id = result.id;
@@ -434,7 +463,8 @@ function showPicked() {
                 ${metaChips(sel.releaseYear, sel.genres)}
             </div>
             <button type="button" data-action="movie-change" class="btn-secondary shrink-0 py-1.5">Cambia film</button>
-        </div>`;
+        </div>
+        ${seenNoteHtml(sel.tmdbId)}`;
     picked.hidden = false;
     $("movie-search").hidden = true;
 }
@@ -495,6 +525,7 @@ export function setMovieField(week) {
             genres: cleanGenres(week.genres)
         };
         input.value = week.movieTitle;
+        loadSeenInfo(week.tmdbId);
         showPicked();
     } else {
         search.selection = null;
