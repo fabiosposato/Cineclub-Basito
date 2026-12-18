@@ -454,14 +454,14 @@ test("data alternativa: chi gestisce decide e svuota", { skip }, async () => {
 });
 
 // "già visto": il consenso è nel profilo, solo booleano. L'username va scritto insieme (come fa l'app).
-async function saveProfile(uid, name, extra) {
+async function saveProfile(uid, name, extra, withName = true) {
     const doc = `${BASE.split("/v1/")[1]}`;
     const res = await fetch(`${BASE}:commit`, {
         method: "POST",
         headers: { Authorization: `Bearer ${tokenFor(uid)}`, "Content-Type": "application/json" },
         body: JSON.stringify({
             writes: [
-                { update: { name: `${doc}/usernames/${name.toLowerCase()}`, fields: toFields({ uid }) } },
+                ...(withName ? [{ update: { name: `${doc}/usernames/${name.toLowerCase()}`, fields: toFields({ uid }) } }] : []),
                 { update: { name: `${doc}/users/${uid}`, fields: toFields({ name, nameKey: name.toLowerCase(), updatedAt: TS, ...extra }) } }
             ]
         })
@@ -472,7 +472,7 @@ async function saveProfile(uid, name, extra) {
 
 test("profilo: shareSeen solo booleano", { skip }, async () => {
     assert.equal(await saveProfile(MEMBER, "Marco", { shareSeen: true }), OK);
-    assert.equal(await saveProfile(MEMBER, "Marco", { shareSeen: false }), OK);
-    assert.equal(await saveProfile(MEMBER, "Marco", { shareSeen: "si" }), DENIED);
-    assert.equal(await saveProfile(MEMBER, "Marco", { shareSeen: true, extra: 1 }), DENIED);
+    assert.equal(await saveProfile(MEMBER, "Marco", { shareSeen: false }, false), OK);
+    assert.equal(await saveProfile(MEMBER, "Marco", { shareSeen: "si" }, false), DENIED);
+    assert.equal(await saveProfile(MEMBER, "Marco", { shareSeen: true, extra: 1 }, false), DENIED);
 });
