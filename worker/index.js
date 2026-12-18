@@ -26,6 +26,10 @@
 //   POST /notify         dopo un salvataggio: avvisa gli altri membri della stanza (notifiche push)
 //   POST /rsvp           dopo una risposta "ci sono?" (dall'app o dai pulsanti della notifica): conferma
 //                        la data quando i sì arrivano ad almeno metà dei membri
+//   POST /alt            serata già confermata spostata: controlla le risposte alla data alternativa e, se tutti
+//                        quelli che c'erano accettano, la sposta; "decide" è la scelta di chi ha proposto il film o di un admin
+//   POST /seen-count     quante persone (senza nomi) hanno già visto un film: chi l'ha detto nel voto e chi
+//                        condivide la propria lista
 //   POST /admin/remind   solo super admin: rimanda la notifica di una serata (sollecito)
 //   POST /admin/notify-status  solo super admin: chi ha attivato le notifiche (solo conteggi e scelte)
 //   POST /admin/delete-user  solo super admin: elimina davvero un account (accesso, username, dati personali)
@@ -85,12 +89,14 @@ async function handleRequest(request, env, ctx) {
         const isSuggest = path === "/suggest";
         const isNotify = path === "/notify";
         const isRsvp = path === "/rsvp";
+        const isAlt = path === "/alt";
+        const isSeenCount = path === "/seen-count";
         const isDeleteUser = path === "/admin/delete-user";
         const isRemind = path === "/admin/remind";
         const isNotifyStatus = path === "/admin/notify-status";
         const movieMatch = path.match(/^\/movie\/([^/]+)$/);
-        if (!isSearch && !isRecs && !isSuggest && !isNotify && !isRsvp && !isDeleteUser && !isRemind && !isNotifyStatus && !movieMatch) return json({ error: "not_found" }, 404, cors);
-        if (request.method !== (isSuggest || isNotify || isRsvp || isDeleteUser || isRemind || isNotifyStatus ? "POST" : "GET")) return json({ error: "method_not_allowed" }, 405, cors);
+        if (!isSearch && !isRecs && !isSuggest && !isNotify && !isRsvp && !isAlt && !isSeenCount && !isDeleteUser && !isRemind && !isNotifyStatus && !movieMatch) return json({ error: "not_found" }, 404, cors);
+        if (request.method !== (isSuggest || isNotify || isRsvp || isAlt || isSeenCount || isDeleteUser || isRemind || isNotifyStatus ? "POST" : "GET")) return json({ error: "method_not_allowed" }, 405, cors);
 
         // I pulsanti della notifica non hanno l'accesso Firebase: portano una chiave firmata dal Worker.
         if (isRsvp && !request.headers.get("Authorization")) return await rsvp(null, request, env, ctx, cors);
@@ -103,6 +109,8 @@ async function handleRequest(request, env, ctx) {
         if (isSuggest) return await suggest(user, request, env, ctx, cors);
         if (isNotify) return await notify(user, request, env, ctx, cors);
         if (isRsvp) return await rsvp(user, request, env, ctx, cors);
+        if (isAlt) return await altDate(user, request, env, ctx, cors);
+        if (isSeenCount) return await seenCount(user, request, env, cors);
         if (isDeleteUser) return await deleteUser(user, request, env, cors);
         if (isRemind) return await remind(user, request, env, ctx, cors);
         if (isNotifyStatus) return await notifyStatus(user, request, env, cors);
@@ -790,9 +798,11 @@ async function suggest(user, request, env, ctx, cors) {
 // avvisa solo per i cambiamenti veri. Ogni membro sceglie quali notifiche ricevere
 // (users/{uid}/notifications/settings), e lì ci sono anche i token dei suoi dispositivi.
 
-const NOTIFY_KINDS = ["film", "date", "seen", "confirmed"];
+const NOTIFY_KINDS = ["film", "date", "seen", "confirmed", "alt", "altno", "moved"];
 // Ogni tipo di notifica segue una delle tre scelte dell'utente: la conferma della data segue "date".
-const NOTIFY_PREF = { film: "film", date: "date", seen: "seen", confirmed: "date" };
+// Dal sito si possono chiedere solo questi: "altno" e "moved" li manda il Worker da solo.
+const CLIENT_KINDS = ["film", "date", "seen", "confirmed", "alt"];
+const NOTIFY_PREF = { film: "film", date: "date", seen: "seen", confirmed: "date", alt: "date", altno: "date", moved: "date" };
 const RSVP_ANSWERS = ["si", "no", "forse"];
 const NOTIFY_DEFAULTS = { film: true, date: true, seen: false };
 const NOTIFY_DAILY_LIMIT = 40;          // salvataggi con notifica al giorno per utente
@@ -945,10 +955,20 @@ function italianDate(ymd) {
 
 const shorten = (text, max) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 
-function notificationText(kinds, { proposerName, movie, eventDate, eventTime, startDate, club, dateStatus }) {
+function notificationText(kinds, { proposerName, movie, eventDate, eventTime, startDate, club, dateStatus, altDate, altTime }) {
     const when = eventDate ? `${italianDate(eventDate)}${/^\d{2}:\d{2}$/.test(eventTime || "") ? ` alle ${eventTime}` : ""}` : "";
+    const altWhen = altDate ? `${italianDate(altDate)}${/^\d{2}:\d{2}$/.test(altTime || "") ? ` alle ${altTime}` : ""}` : "";
     const week = startDate ? `settimana del ${italianDate(startDate).replace(/^\S+ /, "")}` : "";
     const film = movie ? `«${movie}»` : "";
+    if (kinds.includes("moved") && when) {
+        return { title: `📅 Serata spostata: ${when}`, body: [film, club].filter(Boolean).join(" · ") };
+    }
+    if (kinds.includes("alt") && altWhen) {
+        return { title: `🔄 ${proposerName} propone di spostare la serata a ${altWhen}`, body: ["Ti va bene?", film, club].filter(Boolean).join(" · ") };
+    }
+    if (kinds.includes("altno") && altWhen) {
+        return { title: `⚠️ Spostamento a ${altWhen}: qualcuno non può`, body: ["Decidi tu", film, club].filter(Boolean).join(" · ") };
+    }
     if (kinds.includes("confirmed") && when) {
         return { title: `✅ Serata confermata: ${when}`, body: [film, club].filter(Boolean).join(" · ") };
     }
@@ -997,7 +1017,7 @@ function validateNotifyInput(body) {
     if (typeof roomId !== "string" || !SAFE_ID.test(roomId)) return null;
     if (typeof weekId !== "string" || !SAFE_ID.test(weekId)) return null;
     if (!Array.isArray(kinds) || kinds.length === 0 || kinds.length > 3
-        || kinds.some((k) => !NOTIFY_KINDS.includes(k))) return null;
+        || kinds.some((k) => !CLIENT_KINDS.includes(k))) return null;
     return { roomId, weekId, kinds: [...new Set(kinds)] };
 }
 
@@ -1012,7 +1032,9 @@ function weekSnapshot(week) {
         eventDate,
         eventTime: typeof week.eventTime === "string" ? week.eventTime : "",
         status: typeof week.status === "string" ? week.status : "",
-        dateStatus: eventDate ? dateStatus : ""
+        dateStatus: eventDate ? dateStatus : "",
+        altDate: typeof week.altDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(week.altDate) ? week.altDate : "",
+        altTime: typeof week.altTime === "string" && /^\d{2}:\d{2}$/.test(week.altTime) ? week.altTime : ""
     };
 }
 
@@ -1053,9 +1075,11 @@ async function rsvpVerify(key, signature, ...parts) {
 }
 
 // Manda le notifiche di una settimana ai destinatari, secondo le loro scelte.
-async function deliver(env, ctx, token, { roomId, weekId, room, week, current, recipients, changed, quiet, fallbackProposer, apiBase, reminder = false }) {
+async function deliver(env, ctx, token, { roomId, weekId, room, week, current, recipients, changed, quiet, fallbackProposer, apiBase, reminder = false, nameUid = "" }) {
     if (!recipients.length || !changed.length) return 0;
-    const proposerUid = typeof week.proposerUid === "string" && SAFE_ID.test(week.proposerUid) ? week.proposerUid : fallbackProposer;
+    const proposerUid = nameUid && SAFE_ID.test(nameUid)
+        ? nameUid
+        : typeof week.proposerUid === "string" && SAFE_ID.test(week.proposerUid) ? week.proposerUid : fallbackProposer;
     const paths = [`users/${proposerUid}`, ...recipients.map((uid) => `users/${uid}/notifications/settings`)];
     const docs = await fsBatchGet(env, token, [...new Set(paths)]);
     const proposerName = cleanText(docs[`users/${proposerUid}`]?.name, 40) || "Qualcuno";
@@ -1075,7 +1099,8 @@ async function deliver(env, ctx, token, { roomId, weekId, room, week, current, r
         if (!wanted.length || !tokens.length) continue;
         const text = notificationText(wanted, {
             proposerName, movie, eventDate: current.eventDate, eventTime: current.eventTime,
-            startDate: week.startDate, club, dateStatus: current.dateStatus
+            startDate: week.startDate, club, dateStatus: current.dateStatus,
+            altDate: current.altDate, altTime: current.altTime
         });
         const title = reminder ? `🔔 Promemoria: ${text.title.replace(/^\S+\s+/u, "")}` : text.title;
         const data = { title, body: text.body, tag: `week-${weekId}`, roomId, weekId, silent: quiet ? "1" : "0" };
@@ -1129,6 +1154,24 @@ async function notify(user, request, env, ctx, cors) {
     if (!room || !week) throw new HttpError(404, "not_found");
     const members = membersOf(room);
     if (!members.includes(user.uid)) throw new HttpError(403, "forbidden");
+
+    // Proposta di spostare una serata confermata: la sapranno solo quelli che avevano detto "Ci sono".
+    if (input.kinds.length === 1 && input.kinds[0] === "alt") {
+        const current = weekSnapshot(week);
+        if (!current.altDate || week.altBy !== user.uid || current.dateStatus !== "confermata") return json({ sent: 0 }, 200, cors);
+        const once = `notify-alt:${input.roomId}:${input.weekId}:${current.altDate}T${current.altTime}`;
+        if (await env.QUOTA.get(once)) return json({ sent: 0 }, 200, cors);
+        await env.QUOTA.put(once, "1", { expirationTtl: QUOTA_TTL });
+        await env.QUOTA.put(countKey, String(count + 1), { expirationTtl: QUOTA_TTL });
+        const rsvps = await fsListRsvps(env, token, input.roomId, input.weekId);
+        const sent = await deliver(env, ctx, token, {
+            roomId: input.roomId, weekId: input.weekId, room, week, current,
+            recipients: altEligible(current, rsvps, members).filter((m) => m !== user.uid),
+            changed: ["alt"], quiet: false, fallbackProposer: user.uid, nameUid: user.uid,
+            apiBase: new URL(request.url).origin
+        });
+        return json({ sent }, 200, cors);
+    }
 
     // Cosa è cambiato davvero rispetto all'ultima notifica di questa settimana.
     const current = weekSnapshot(week);
@@ -1264,9 +1307,11 @@ async function remind(user, request, env, ctx, cors) {
 
 // --- Risposte "ci sei?" e conferma automatica ---
 
-async function fsListRsvps(env, token, roomId, weekId) {
+const fsListRsvps = (env, token, roomId, weekId) => fsListSub(env, token, roomId, weekId, "rsvp");
+
+async function fsListSub(env, token, roomId, weekId, sub) {
     const base = fsBase(env.FIREBASE_PROJECT_ID);
-    const response = await fetch(`https://firestore.googleapis.com/v1/${base}/rooms/${roomId}/weeks/${weekId}/rsvp?pageSize=100`, {
+    const response = await fetch(`https://firestore.googleapis.com/v1/${base}/rooms/${roomId}/weeks/${weekId}/${sub}?pageSize=100`, {
         headers: { Authorization: `Bearer ${token}` }
     });
     if (!response.ok) {
@@ -1370,6 +1415,200 @@ async function rsvp(user, request, env, ctx, cors) {
         changed: ["confirmed"], quiet: false, fallbackProposer: uid
     });
     return json({ ok: true, confirmed: true, yes: tally.yes, needed: tally.needed }, 200, cors);
+}
+
+// ---------------------------------------------------------------------------
+// Spostare una serata già confermata
+// ---------------------------------------------------------------------------
+//
+// Chi non riesce propone un'altra data (week.altDate, altTime, altBy) e rispondono "Va bene" / "Non va bene"
+// (altRsvp) solo quelli che avevano detto "Ci sono" alla data attuale. Chi propone accetta di suo.
+//   - tutti accettano: la serata si sposta da sola e lo sanno tutti;
+//   - anche uno solo rifiuta (o nessuno aveva detto "Ci sono"): la proposta resta aperta e decide chi ha
+//     proposto il film di quella settimana, o chi gestisce la stanza.
+// Chi aveva detto "Ci sono" resta con un "Ci sono" sulla nuova data; tutti gli altri rispondono di nuovo.
+
+const ALT_ANSWERS = ["si", "no"];
+
+function altEligible(current, rsvps, members) {
+    return members.filter((m) => rsvps.some((r) => r.uid === m && r.answer === "si"
+        && r.date === current.eventDate && (r.time || "") === current.eventTime));
+}
+
+function altTallyOf(current, week, rsvps, altRsvps, members) {
+    const eligible = altEligible(current, rsvps, members);
+    const out = { eligible, yes: [], no: [], waiting: [] };
+    for (const uid of eligible) {
+        const a = altRsvps.find((r) => r.uid === uid && r.date === current.altDate && (r.time || "") === current.altTime
+            && ALT_ANSWERS.includes(r.answer));
+        if (uid === week.altBy || a?.answer === "si") out.yes.push(uid);
+        else if (a?.answer === "no") out.no.push(uid);
+        else out.waiting.push(uid);
+    }
+    return out;
+}
+
+const fsStr = (v) => ({ stringValue: v });
+
+// La serata si sposta: nuova data e ora, proposta chiusa, "Ci sono" confermato a chi c'era (e a chi ha proposto).
+async function applyAltMove(env, ctx, token, { roomId, weekId, room, week, current, members, keepUids, actorUid, request }) {
+    const base = fsBase(env.FIREBASE_PROJECT_ID);
+    const weekPath = `rooms/${roomId}/weeks/${weekId}`;
+    const now = { timestampValue: new Date().toISOString() };
+    const writes = [{
+        update: {
+            name: `${base}/${weekPath}`,
+            fields: { eventDate: fsStr(current.altDate), eventTime: fsStr(current.altTime), altDate: fsStr(""), altTime: fsStr(""), altBy: fsStr(""), updatedAt: now }
+        },
+        updateMask: { fieldPaths: ["eventDate", "eventTime", "altDate", "altTime", "altBy", "updatedAt"] },
+        currentDocument: { exists: true }
+    }];
+    for (const uid of keepUids) {
+        writes.push({
+            update: { name: `${base}/${weekPath}/rsvp/${uid}`, fields: { answer: fsStr("si"), date: fsStr(current.altDate), time: fsStr(current.altTime), updatedAt: now } }
+        });
+    }
+    await fsCommit(env, token, writes);
+    const moved = { ...current, eventDate: current.altDate, eventTime: current.altTime, altDate: "", altTime: "" };
+    await writeSnapshot(env, roomId, weekId, { ...moved, loudAt: Date.now() });
+    await deliver(env, ctx, token, {
+        roomId, weekId, room, week, current: moved, recipients: members.filter((m) => m !== actorUid),
+        changed: ["moved"], quiet: false, fallbackProposer: actorUid, apiBase: new URL(request.url).origin
+    });
+}
+
+async function altDate(user, request, env, ctx, cors) {
+    if (!env.QUOTA || !env.FIREBASE_SERVICE_ACCOUNT) {
+        console.error("Mancano QUOTA o FIREBASE_SERVICE_ACCOUNT: lo spostamento non è configurato");
+        throw new HttpError(502, "upstream");
+    }
+    let body;
+    try {
+        body = await request.json();
+    } catch {
+        throw new HttpError(400, "bad_request");
+    }
+    if (!body || typeof body !== "object" || Array.isArray(body)
+        || typeof body.roomId !== "string" || !SAFE_ID.test(body.roomId)
+        || typeof body.weekId !== "string" || !SAFE_ID.test(body.weekId)
+        || !["check", "decide"].includes(body.action)
+        || (body.action === "decide" && !["move", "keep"].includes(body.decision))) throw new HttpError(400, "bad_request");
+    const { roomId, weekId, action, decision } = body;
+
+    const token = await googleAccessToken(env);
+    const roomPath = `rooms/${roomId}`;
+    const weekPath = `rooms/${roomId}/weeks/${weekId}`;
+    const first = await fsBatchGet(env, token, [roomPath, weekPath]);
+    const room = first[roomPath];
+    const week = first[weekPath];
+    if (!room || !week) throw new HttpError(404, "not_found");
+    const members = membersOf(room);
+    if (!members.includes(user.uid) && !(action === "decide" && isSuperAdminUser(user, env))) throw new HttpError(403, "forbidden");
+
+    const current = weekSnapshot(week);
+    if (!current.altDate || current.dateStatus !== "confermata") return json({ ok: true, state: "none" }, 200, cors);
+    const admins = Array.isArray(room.admins) ? room.admins : [];
+    const mayDecide = isSuperAdminUser(user, env) || admins.includes(user.uid) || week.proposerUid === user.uid;
+
+    const [rsvps, altRsvps] = await Promise.all([
+        fsListRsvps(env, token, roomId, weekId),
+        fsListSub(env, token, roomId, weekId, "altRsvp")
+    ]);
+    const tally = altTallyOf(current, week, rsvps, altRsvps, members);
+    const keepUids = [...new Set([...tally.eligible, ...(members.includes(week.altBy) ? [week.altBy] : [])])];
+    const counts = { yes: tally.yes.length, no: tally.no.length, waiting: tally.waiting.length };
+    const lock = `alt-apply:${roomId}:${weekId}:${current.altDate}T${current.altTime}`;
+    const move = async () => {
+        if (await env.QUOTA.get(lock)) return false;
+        await env.QUOTA.put(lock, "1", { expirationTtl: 300 });
+        await applyAltMove(env, ctx, token, { roomId, weekId, room, week, current, members, keepUids, actorUid: user.uid, request });
+        return true;
+    };
+
+    if (action === "decide") {
+        if (!mayDecide) throw new HttpError(403, "forbidden");
+        if (decision === "move") {
+            await move();
+            return json({ ok: true, state: "moved", ...counts }, 200, cors);
+        }
+        await fsCommit(env, token, [{
+            update: { name: `${fsBase(env.FIREBASE_PROJECT_ID)}/${weekPath}`, fields: { altDate: fsStr(""), altTime: fsStr(""), altBy: fsStr(""), updatedAt: { timestampValue: new Date().toISOString() } } },
+            updateMask: { fieldPaths: ["altDate", "altTime", "altBy", "updatedAt"] },
+            currentDocument: { exists: true }
+        }]);
+        return json({ ok: true, state: "kept", ...counts }, 200, cors);
+    }
+
+    // check: dopo una risposta.
+    if (tally.eligible.length > 0 && tally.no.length === 0 && tally.waiting.length === 0) {
+        await move();
+        return json({ ok: true, state: "moved", ...counts }, 200, cors);
+    }
+    if (tally.no.length > 0 || tally.eligible.length === 0) {
+        // Qualcuno non può: lo sanno chi ha proposto il film e chi gestisce la stanza (una volta sola per proposta).
+        const once = `alt-no:${roomId}:${weekId}:${current.altDate}T${current.altTime}`;
+        if (!(await env.QUOTA.get(once))) {
+            await env.QUOTA.put(once, "1", { expirationTtl: QUOTA_TTL });
+            const deciders = [...new Set([week.proposerUid, ...admins])].filter((u) => typeof u === "string" && members.includes(u) && u !== user.uid);
+            await deliver(env, ctx, token, {
+                roomId, weekId, room, week, current, recipients: deciders, changed: ["altno"], quiet: false,
+                fallbackProposer: user.uid, apiBase: new URL(request.url).origin
+            });
+        }
+        return json({ ok: true, state: tally.eligible.length === 0 ? "nobody" : "disputed", ...counts }, 200, cors);
+    }
+    return json({ ok: true, state: "waiting", ...counts }, 200, cors);
+}
+
+// ---------------------------------------------------------------------------
+// Quanti hanno già visto un film (solo un numero, mai i nomi)
+// ---------------------------------------------------------------------------
+//
+// Conta, senza chi lo chiede: chi ha risposto "ho già visto il film" al voto di quella serata e chi ha acceso
+// "Condividi con il club i film che ho già visto" (users/{uid}.shareSeen) e ha quel film tra i visti nella sua lista.
+// Le liste restano private: da qui esce solo il totale.
+
+async function seenCount(user, request, env, cors) {
+    if (!env.FIREBASE_SERVICE_ACCOUNT) {
+        console.error("Manca FIREBASE_SERVICE_ACCOUNT: il conteggio non è configurato");
+        throw new HttpError(502, "upstream");
+    }
+    let body;
+    try {
+        body = await request.json();
+    } catch {
+        throw new HttpError(400, "bad_request");
+    }
+    const { roomId, weekId, tmdbId } = body && typeof body === "object" && !Array.isArray(body) ? body : {};
+    if (typeof roomId !== "string" || !SAFE_ID.test(roomId)
+        || (weekId !== undefined && weekId !== "" && (typeof weekId !== "string" || !SAFE_ID.test(weekId)))
+        || (tmdbId !== undefined && tmdbId !== null && !(Number.isInteger(tmdbId) && tmdbId > 0))
+        || (!tmdbId && !weekId)) throw new HttpError(400, "bad_request");
+
+    const token = await googleAccessToken(env);
+    const roomPath = `rooms/${roomId}`;
+    const room = (await fsBatchGet(env, token, [roomPath]))[roomPath];
+    if (!room) throw new HttpError(404, "not_found");
+    const members = membersOf(room);
+    if (!members.includes(user.uid)) throw new HttpError(403, "forbidden");
+    const others = members.filter((m) => m !== user.uid);
+
+    const seen = new Set();
+    if (tmdbId && others.length) {
+        const paths = others.flatMap((m) => [`users/${m}`, `users/${m}/watchlist/${tmdbId}`]);
+        const docs = {};
+        for (let i = 0; i < paths.length; i += 100) Object.assign(docs, await fsBatchGet(env, token, paths.slice(i, i + 100)));
+        for (const m of others) {
+            if (docs[`users/${m}`]?.shareSeen === true && docs[`users/${m}/watchlist/${tmdbId}`]?.seen === true) seen.add(m);
+        }
+    }
+    if (weekId) {
+        const rsvps = await fsListRsvps(env, token, roomId, weekId);
+        for (const r of rsvps) {
+            if (others.includes(r.uid) && (r.answer === "no" || r.answer === "forse") && r.reason === "visto") seen.add(r.uid);
+        }
+    }
+    return json({ count: seen.size }, 200, cors);
 }
 
 // ---------------------------------------------------------------------------
