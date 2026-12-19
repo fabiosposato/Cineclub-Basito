@@ -1461,29 +1461,42 @@ async function saveWeek() {
     const unconfirmed = !dateMoved && dateUpdate?.dateStatus === "proposta" && dateState(week) === "confermata";
     if (unconfirmed && week.altDate) Object.assign(update, { altDate: "", altTime: "", altBy: "" });
 
-    closeModal("edit-week-modal");
-    const kinds = changedKinds(week, update);
-    const roomId = state.roomId;
-    if (update.dateStatus === "proposta") skipPopupFor(roomId, { ...week, ...update, id });
-    try {
-        await updateDoc(doc(roomCol(roomId, "weeks"), id), update);
-        showToast("Settimana aggiornata!");
-        if (unconfirmed) {
-            try {
-                const answers = await getDocs(collection(db, "rooms", roomId, "weeks", id, "rsvp"));
-                const batch = writeBatch(db);
-                answers.forEach((d) => batch.delete(d.ref));
-                await batch.commit();
-            } catch (err) {
-                console.error(err);
-                showToast("Conferma tolta, ma non sono riuscito ad azzerare le risposte.");
-            }
-        } else if (update.dateStatus === "proposta" && dateUpdate) await answerOwnProposal({ ...week, ...update, id });
-        notifyOthers(roomId, id, kinds);
-    } catch (err) {
-        console.error(err);
-        showToast("Salvataggio non riuscito: controlla la connessione.");
+    const commit = async () => {
+        closeModal("edit-week-modal");
+        const kinds = changedKinds(week, update);
+        const roomId = state.roomId;
+        if (update.dateStatus === "proposta") skipPopupFor(roomId, { ...week, ...update, id });
+        try {
+            await updateDoc(doc(roomCol(roomId, "weeks"), id), update);
+            showToast("Settimana aggiornata!");
+            if (unconfirmed) {
+                try {
+                    const answers = await getDocs(collection(db, "rooms", roomId, "weeks", id, "rsvp"));
+                    const batch = writeBatch(db);
+                    answers.forEach((d) => batch.delete(d.ref));
+                    await batch.commit();
+                } catch (err) {
+                    console.error(err);
+                    showToast("Conferma tolta, ma non sono riuscito ad azzerare le risposte.");
+                }
+            } else if (update.dateStatus === "proposta" && dateUpdate) await answerOwnProposal({ ...week, ...update, id });
+            notifyOthers(roomId, id, kinds);
+        } catch (err) {
+            console.error(err);
+            showToast("Salvataggio non riuscito: controlla la connessione.");
+        }
+    };
+    if (unconfirmed) {
+        // Togliere la conferma azzera le risposte "Ci sei?": prima si chiede conferma (la modifica resta aperta).
+        confirmAction(
+            "Togliere la conferma?",
+            "La data torna da confermare e tutte le risposte \"Ci sei?\" di questa serata vengono cancellate: ognuno dovrà rispondere di nuovo.",
+            "Togli conferma",
+            commit
+        );
+        return;
     }
+    await commit();
 }
 
 function requestDeleteWeek(weekId) {
