@@ -207,8 +207,12 @@
                     <p class="text-xs text-zinc-400">Dai un voto da 1 a 10 ai film visti insieme</p>
                 </div>
                 <div class="card space-y-4 p-4">
-                    <div>
-                        <label for="vote-week-select" class="label">Film da votare</label>
+                    <div id="vote-view-tabs" role="tablist" class="flex gap-1 rounded-xl bg-zinc-900 p-1">
+                        <button type="button" role="tab" id="vote-view-open" data-action="vote-view" data-view="open" aria-selected="true" class="flex-1 rounded-lg py-1.5 text-xs font-semibold text-zinc-400 transition aria-selected:bg-zinc-700 aria-selected:text-white">🟢 In votazione</button>
+                        <button type="button" role="tab" id="vote-view-archive" data-action="vote-view" data-view="archive" aria-selected="false" class="flex-1 rounded-lg py-1.5 text-xs font-semibold text-zinc-400 transition aria-selected:bg-zinc-700 aria-selected:text-white">🔒 Archivio</button>
+                    </div>
+                    <div id="vote-select-wrap">
+                        <label for="vote-week-select" id="vote-select-label" class="label">Film da votare</label>
                         <select id="vote-week-select" class="input font-medium"></select>
                     </div>
                     <div id="voting-card-content" class="space-y-4"></div>

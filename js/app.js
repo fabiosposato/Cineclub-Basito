@@ -113,6 +113,7 @@ function emptyState() {
         gateMessage: "",
         activeTab: state?.activeTab || "calendar",
         selectedVoteWeekId: null,
+        voteView: null,
         voteOnBehalfOf: null,
         settingsDraft: null,
         archiveOpen: false
@@ -881,6 +882,7 @@ function selectRoom(roomId) {
     state.profileIds = [];
     state.loaded = { weeks: false, ratings: false };
     state.selectedVoteWeekId = null;
+    state.voteView = null;
     state.voteOnBehalfOf = null;
     storageSet(ROOM_STORAGE_KEY, roomId);
     startRoomListeners(roomId);
@@ -1117,23 +1119,51 @@ function renderVoting() {
     const content = $("voting-card-content");
     const now = nowKey();
     const list = votableList(state.weeks, now);
+    const openList = list.filter((x) => x.status === "open");
+    const archiveList = list.filter((x) => x.status !== "open");
 
     if (list.length === 0) {
-        select.innerHTML = `<option value="">Nessun film da votare finora</option>`;
-        select.disabled = true;
+        $("vote-view-tabs").hidden = true;
+        $("vote-select-wrap").hidden = true;
         content.innerHTML = `<p class="py-6 text-center text-xs text-zinc-400">Il voto si apre all'ora della serata. Quando qualcuno propone un film nel <strong>Calendario</strong> lo trovi qui.</p>`;
         return;
     }
-    select.disabled = false;
+    $("vote-view-tabs").hidden = false;
+    $("vote-select-wrap").hidden = false;
 
-    // Di base il film della serata in corso (l'unico aperto); gli altri sono l'archivio.
-    if (!list.some((x) => x.week.id === state.selectedVoteWeekId)) {
-        state.selectedVoteWeekId = defaultVoteWeek(state.weeks, now).id;
+    // Quale scheda mostrare: quella scelta con un tocco; altrimenti quella del film selezionato (per esempio dal
+    // Calendario); altrimenti "In votazione" se c'è un film aperto, sennò l'archivio.
+    const selected = list.find((x) => x.week.id === state.selectedVoteWeekId);
+    let view = state.voteView;
+    if (view !== "open" && view !== "archive") {
+        view = selected ? (selected.status === "open" ? "open" : "archive") : openList.length ? "open" : "archive";
+    }
+    const shown = view === "open" ? openList : archiveList;
+    $("vote-view-open").setAttribute("aria-selected", String(view === "open"));
+    $("vote-view-archive").setAttribute("aria-selected", String(view === "archive"));
+    $("vote-view-archive").textContent = `🔒 Archivio${archiveList.length ? ` (${archiveList.length})` : ""}`;
+
+    if (shown.length === 0) {
+        select.innerHTML = "";
+        select.disabled = true;
+        $("vote-select-wrap").hidden = true;
+        state.selectedVoteWeekId = null;
+        content.innerHTML = view === "open"
+            ? `<p class="py-6 text-center text-xs text-zinc-400">Nessun film in votazione adesso. Il voto si apre all'ora della prossima serata; i film già chiusi sono nell'<strong>Archivio</strong>.</p>`
+            : `<p class="py-6 text-center text-xs text-zinc-400">L'archivio è vuoto: i film finiscono qui quando il loro voto si chiude.</p>`;
+        return;
+    }
+    $("vote-select-wrap").hidden = false;
+    select.disabled = false;
+    $("vote-select-label").textContent = view === "open" ? "Film in votazione" : "Film dell'archivio (sola lettura)";
+
+    if (!shown.some((x) => x.week.id === state.selectedVoteWeekId)) {
+        state.selectedVoteWeekId = shown[0].week.id;
     }
 
-    select.innerHTML = list.map(({ week: w, status }) => `
+    select.innerHTML = shown.map(({ week: w }) => `
         <option value="${escapeHtml(w.id)}" ${w.id === state.selectedVoteWeekId ? "selected" : ""}>
-            ${status === "open" ? "🟢 In votazione" : "🔒 Archivio"} · Sett. ${weekNumber(w.id)} (${escapeHtml(weekLabel(w.startDate))}) · ${escapeHtml(w.movieTitle)}
+            Sett. ${weekNumber(w.id)} (${escapeHtml(weekLabel(w.startDate))}) · ${escapeHtml(w.movieTitle)}
         </option>`).join("");
 
     renderVotingCard();
@@ -2398,8 +2428,14 @@ const actions = {
     "append-weeks": (el) => appendWeeks(parseInt(el.dataset.count || $("generate-weeks-count").value, 10) || 1),
     "jump-to-vote": (el) => {
         state.selectedVoteWeekId = el.dataset.week;
+        state.voteView = null;
         renderVoting();
         switchTab("voting");
+    },
+    "vote-view": (el) => {
+        state.voteView = el.dataset.view === "archive" ? "archive" : "open";
+        state.selectedVoteWeekId = null;
+        renderVoting();
     },
     "mark-seen": (el) => markSeen(el.dataset.week),
     "submit-vote": (el) => submitVote(el.dataset.week),
