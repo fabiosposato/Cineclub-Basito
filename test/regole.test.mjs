@@ -444,7 +444,7 @@ test("data alternativa: non si sovrascrive né si ritira quella di un altro", { 
 });
 
 test("data alternativa: cambiando la data della serata la proposta si azzera", { skip }, async () => {
-    await seed(W, { startDate: "2026-12-14", proposerUid: ADMIN, movieTitle: "Dune", eventDate: "2026-12-17", eventTime: "21:00", notes: "", status: "in_programma", dateStatus: "confermata", confirmedBy: ADMIN, ...ALT, altBy: ADMIN });
+    await seed(W, { startDate: "2026-12-14", proposerUid: MEMBER, movieTitle: "Dune", eventDate: "2026-12-17", eventTime: "21:00", notes: "", status: "in_programma", dateStatus: "confermata", confirmedBy: ADMIN, ...ALT, altBy: ADMIN });
     assert.equal(await update(MEMBER, W, { eventDate: "2026-12-19", dateStatus: "proposta", confirmedBy: "", altDate: "", altTime: "", altBy: "" }), OK);
 });
 
@@ -475,4 +475,40 @@ test("profilo: shareSeen solo booleano", { skip }, async () => {
     assert.equal(await saveProfile(MEMBER, "Marco", { shareSeen: false }, false), OK);
     assert.equal(await saveProfile(MEMBER, "Marco", { shareSeen: "si" }, false), DENIED);
     assert.equal(await saveProfile(MEMBER, "Marco", { shareSeen: true, extra: 1 }, false), DENIED);
+});
+
+// --- Chi può modificare una serata -----------------------------------------------------
+
+const ALTRO = "membro2";
+
+async function seedAltroMembro() {
+    await seed("rooms/r1", { clubName: "Amici", members: [MEMBER, ADMIN, ALTRO], admins: [ADMIN] });
+    await seed(W, { startDate: "2026-12-14", proposerUid: MEMBER, movieTitle: "Dune", eventDate: "2026-12-17", eventTime: "21:00", notes: "", status: "in_programma", dateStatus: "confermata", confirmedBy: ADMIN });
+}
+
+test("modifica serata: un altro membro non cambia film, data, ora o note", { skip }, async () => {
+    await seedAltroMembro();
+    assert.equal(await update(ALTRO, W, { eventDate: "2026-12-19", dateStatus: "proposta", confirmedBy: "" }), DENIED, "data");
+    assert.equal(await update(ALTRO, W, { eventTime: "22:00", dateStatus: "proposta", confirmedBy: "" }), DENIED, "ora");
+    assert.equal(await update(ALTRO, W, { ...VALID }), DENIED, "film");
+    assert.equal(await update(ALTRO, W, { notes: "scherzo" }), DENIED, "note");
+    assert.equal(await update(ALTRO, W, { altDate: "", altTime: "", altBy: "", eventDate: "2026-12-19", dateStatus: "proposta", confirmedBy: "" }), DENIED, "data mascherata da altro");
+});
+
+test("modifica serata: chi ha proposto il film, admin e super admin sì", { skip }, async () => {
+    await seedAltroMembro();
+    assert.equal(await update(MEMBER, W, { eventDate: "2026-12-19", dateStatus: "proposta", confirmedBy: "" }), OK, "chi ha proposto");
+    assert.equal(await update(ADMIN, W, { eventDate: "2026-12-20", eventTime: "20:00", dateStatus: "confermata", confirmedBy: ADMIN }), OK, "admin");
+});
+
+test("modifica serata: un altro membro può aprire i voti e proporre una data alternativa", { skip }, async () => {
+    await seedAltroMembro();
+    assert.equal(await update(ALTRO, W, { altDate: "2026-12-22", altTime: "20:00", altBy: ALTRO, updatedAt: TS, updatedBy: ALTRO }), OK, "alternativa");
+    assert.equal(await update(ALTRO, W, { status: "visto", updatedAt: TS, updatedBy: ALTRO }), OK, "apri i voti");
+});
+
+test("modifica serata: un altro membro non usa 'stato' per altro che 'visto'", { skip }, async () => {
+    await seedAltroMembro();
+    assert.equal(await update(ALTRO, W, { status: "da_proporre", updatedAt: TS, updatedBy: ALTRO }), DENIED);
+    assert.equal(await update(ALTRO, W, { status: "visto", notes: "x", updatedAt: TS, updatedBy: ALTRO }), DENIED, "stato più altro");
 });

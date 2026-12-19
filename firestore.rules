@@ -340,15 +340,26 @@ service cloud.firestore {
           && request.resource.data.proposerUid is string
           && validWeekFields(request.resource.data);
 
-        // Chi gestisce cambia tutto; un membro propone il film (anche con i dati TMDB), sceglie
-        // giorno e ora, scrive le note e aggiorna lo stato.
+        // Chi gestisce cambia tutto. Film, giorno, ora e note li cambia solo chi ha proposto il film di
+        // quella settimana (un membro propone il film, anche con i dati TMDB, e sceglie giorno e ora).
+        // Ogni altro membro può soltanto: aprire i voti (stato "visto") e proporre una data alternativa.
         allow update: if (canManage() && validWeekFields(request.resource.data))
           || (isMember()
+            && resource.data.proposerUid == request.auth.uid
             && request.resource.data.diff(resource.data).affectedKeys()
                  .hasOnly(['movieTitle', 'eventDate', 'eventTime', 'notes', 'status', 'updatedAt', 'updatedBy',
                           'tmdbId', 'posterPath', 'releaseYear', 'genres', 'dateStatus', 'confirmedBy',
                           'altDate', 'altTime', 'altBy'])
             && memberDateOk()
+            && memberAltOk()
+            && validWeekFields(request.resource.data))
+          || (isMember()
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt', 'updatedBy'])
+            && request.resource.data.status == 'visto'
+            && validWeekFields(request.resource.data))
+          || (isMember()
+            && request.resource.data.diff(resource.data).affectedKeys()
+                 .hasOnly(['altDate', 'altTime', 'altBy', 'updatedAt', 'updatedBy'])
             && memberAltOk()
             && validWeekFields(request.resource.data));
 

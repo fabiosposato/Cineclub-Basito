@@ -1,3 +1,12 @@
+# Solo chi ha proposto il film modifica la serata, e togliere la conferma la azzera
+
+- **Modifica serata:** film, giorno, ora e note li cambiano solo chi ha proposto il film di quella settimana, gli admin e il super admin. Gli altri membri possono solo aprire i voti e proporre una data alternativa (che gli altri accettano o no). Il pulsante "Modifica" non compare più agli altri; le regole di Firestore lo vietano anche se qualcuno prova a scavalcare l'app.
+- **Togliere la conferma:** se un admin toglie la spunta senza cambiare la data, le risposte "Ci sei?" si azzerano e tutti rispondono di nuovo. Prima restavano valide e la data si riconfermava da sola.
+
+**Cosa devi fare tu:** pubblicare `firestore.rules` (Firebase, Firestore, Regole). Il Worker non cambia.
+
+**Non verificato qui:** i test del browser non sono stati eseguiti per questa modifica; i test delle regole vanno lanciati con l'emulatore.
+
 # Cineclub: cosa è cambiato
 
 Ciao Fabio! Qui trovi cosa abbiamo aggiunto nell'app, perché, e cosa devi fare tu.

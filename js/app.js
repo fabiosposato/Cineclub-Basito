@@ -37,7 +37,7 @@ import {
 } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 import { firebaseConfig, SUPER_ADMIN_EMAIL, LEGACY_ROOM_ID, EMULATORS } from "./firebase-config.js";
 import { initSerate, syncSerate, stopSerate, dateBlockHtml, answerOwnProposal, skipPopupFor, onRsvpModalClosed, serateActions } from "./serate.js";
-import { nextDateStatus } from "./serate-logica.js";
+import { nextDateStatus, dateState } from "./serate-logica.js";
 import { votableList, defaultVoteWeek, votingStatus, canVoteOn, closesAt, sortWeeks } from "./voti-logica.js";
 import { initNotifiche, watchNotificationSettings, stopNotificationSettings, renderNotifyBox, changedKinds, notifyOthers, notificheActions } from "./notifiche.js";
 import { initLista, watchList, stopList, renderList, syncClubSeen, renderProposeStrip, onImportClosed, onItemModalClosed, listaActions } from "./lista.js";
@@ -1023,7 +1023,7 @@ function weekCard(week, number, isCurrent) {
     const stats = weekStats(week.id);
     const mine = week.proposerUid === uid();
     const when = eventLabel(week);
-    const canEdit = manage || isMember();
+    const canEdit = manage || (isMember() && mine);
 
     return `
     <article class="card space-y-3 p-4 shadow-md transition ${isCurrent ? "border-amber-500/60 ring-1 ring-amber-500/30" : "hover:border-zinc-700"}">
@@ -1456,6 +1456,10 @@ async function saveWeek() {
     // Se la data cambia mentre c'era una proposta di spostamento, quella proposta non ha più senso.
     const dateMoved = update.eventDate !== (week.eventDate || "") || update.eventTime !== (week.eventTime || "");
     if (dateMoved && week.altDate) Object.assign(update, { altDate: "", altTime: "", altBy: "" });
+    // Chi gestisce toglie la conferma senza cambiare la data: le vecchie risposte "Ci sei?" non devono
+    // riconfermarla da sole, quindi si azzerano e tutti rispondono di nuovo.
+    const unconfirmed = !dateMoved && dateUpdate?.dateStatus === "proposta" && dateState(week) === "confermata";
+    if (unconfirmed && week.altDate) Object.assign(update, { altDate: "", altTime: "", altBy: "" });
 
     closeModal("edit-week-modal");
     const kinds = changedKinds(week, update);
@@ -1464,7 +1468,17 @@ async function saveWeek() {
     try {
         await updateDoc(doc(roomCol(roomId, "weeks"), id), update);
         showToast("Settimana aggiornata!");
-        if (update.dateStatus === "proposta" && dateUpdate) await answerOwnProposal({ ...week, ...update, id });
+        if (unconfirmed) {
+            try {
+                const answers = await getDocs(collection(db, "rooms", roomId, "weeks", id, "rsvp"));
+                const batch = writeBatch(db);
+                answers.forEach((d) => batch.delete(d.ref));
+                await batch.commit();
+            } catch (err) {
+                console.error(err);
+                showToast("Conferma tolta, ma non sono riuscito ad azzerare le risposte.");
+            }
+        } else if (update.dateStatus === "proposta" && dateUpdate) await answerOwnProposal({ ...week, ...update, id });
         notifyOthers(roomId, id, kinds);
     } catch (err) {
         console.error(err);
