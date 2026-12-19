@@ -1,3 +1,9 @@
+# Voti: schede "In votazione" e "Archivio"
+
+Nella scheda Voti ci sono due pulsanti in alto: **🟢 In votazione** (il film della serata in corso) e **🔒 Archivio** (i film con il voto chiuso, in sola lettura; admin e super admin li possono ancora modificare). Un film compare solo da quando la serata è iniziata. Solo app: niente regole né Worker da ripubblicare.
+
+**Non verificato qui:** il test del browser aggiornato (`run14.py`) non è stato eseguito.
+
 # Solo chi ha proposto il film modifica la serata, e togliere la conferma la azzera
 
 - **Modifica serata:** film, giorno, ora e note li cambiano solo chi ha proposto il film di quella settimana, gli admin e il super admin. Gli altri membri possono solo aprire i voti e proporre una data alternativa (che gli altri accettano o no). Il pulsante "Modifica" non compare più agli altri; le regole di Firestore lo vietano anche se qualcuno prova a scavalcare l'app.
