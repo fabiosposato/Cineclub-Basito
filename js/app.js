@@ -1088,9 +1088,13 @@ function renderCalendar() {
 
     const past = [];
     const upcoming = [];
+    const now = nowKey();
     weeks.forEach((w, i) => {
         const entry = { week: w, number: i + 1 };
-        (w.startDate < monday || w.status === "visto" ? past : upcoming).push(entry);
+        // Un film passa nell'archivio solo quando il suo voto si chiude (come nei Voti); una settimana senza film
+        // passa quando è trascorsa.
+        const archived = hasMovie(w) ? votingStatus(w, weeks, now) === "closed" : w.startDate < monday;
+        (archived ? past : upcoming).push(entry);
     });
 
     const upcomingHtml = upcoming.length
@@ -1100,7 +1104,7 @@ function renderCalendar() {
     const pastHtml = past.length ? `
         <details class="group card p-3" ${state.archiveOpen ? "open" : ""} data-archive>
             <summary class="flex cursor-pointer list-none items-center justify-between text-xs font-semibold text-zinc-300">
-                <span>🗂️ Archivio: ${past.length} ${past.length === 1 ? "serata già fatta" : "serate già fatte"}</span>
+                <span>🗂️ Archivio: ${past.length} ${past.length === 1 ? "serata chiusa" : "serate chiuse"}</span>
                 <span class="text-zinc-500 transition group-open:rotate-180">▾</span>
             </summary>
             <div class="mt-3 space-y-3.5">
