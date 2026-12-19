@@ -1,3 +1,9 @@
+# Voti e calendario: archivio più chiaro
+
+- **Voti:** "In votazione" mostra direttamente il film aperto (niente più menu a tendina). "Archivio" mostra l'elenco dei film chiusi, con la media: tocchi un film per vedere le pagelle, con "← Archivio" per tornare.
+- **Calendario:** l'archivio sta in cima, prima della settimana in corso, ed è chiuso di base. Ci finiscono le serate passate e i film già segnati come visti.
+- Solo app: niente regole né Worker da ripubblicare. **Non verificato qui:** il test del browser aggiornato (`run14.py`) non è stato eseguito.
+
 # Voti: schede "In votazione" e "Archivio"
 
 Nella scheda Voti ci sono due pulsanti in alto: **🟢 In votazione** (il film della serata in corso) e **🔒 Archivio** (i film con il voto chiuso, in sola lettura; admin e super admin li possono ancora modificare). Un film compare solo da quando la serata è iniziata. Solo app: niente regole né Worker da ripubblicare.

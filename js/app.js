@@ -1090,7 +1090,7 @@ function renderCalendar() {
     const upcoming = [];
     weeks.forEach((w, i) => {
         const entry = { week: w, number: i + 1 };
-        (w.startDate < monday ? past : upcoming).push(entry);
+        (w.startDate < monday || w.status === "visto" ? past : upcoming).push(entry);
     });
 
     const upcomingHtml = upcoming.length
@@ -1100,7 +1100,7 @@ function renderCalendar() {
     const pastHtml = past.length ? `
         <details class="group card p-3" ${state.archiveOpen ? "open" : ""} data-archive>
             <summary class="flex cursor-pointer list-none items-center justify-between text-xs font-semibold text-zinc-300">
-                <span>🗂️ Archivio: ${past.length} ${past.length === 1 ? "settimana passata" : "settimane passate"}</span>
+                <span>🗂️ Archivio: ${past.length} ${past.length === 1 ? "serata già fatta" : "serate già fatte"}</span>
                 <span class="text-zinc-500 transition group-open:rotate-180">▾</span>
             </summary>
             <div class="mt-3 space-y-3.5">
@@ -1108,14 +1108,13 @@ function renderCalendar() {
             </div>
         </details>` : "";
 
-    container.innerHTML = upcomingHtml + pastHtml;
+    container.innerHTML = pastHtml + upcomingHtml;
     container.querySelector("[data-archive]")?.addEventListener("toggle", (e) => {
         state.archiveOpen = e.currentTarget.open;
     });
 }
 
 function renderVoting() {
-    const select = $("vote-week-select");
     const content = $("voting-card-content");
     const now = nowKey();
     const list = votableList(state.weeks, now);
@@ -1124,49 +1123,60 @@ function renderVoting() {
 
     if (list.length === 0) {
         $("vote-view-tabs").hidden = true;
-        $("vote-select-wrap").hidden = true;
         content.innerHTML = `<p class="py-6 text-center text-xs text-zinc-400">Il voto si apre all'ora della serata. Quando qualcuno propone un film nel <strong>Calendario</strong> lo trovi qui.</p>`;
         return;
     }
     $("vote-view-tabs").hidden = false;
-    $("vote-select-wrap").hidden = false;
 
-    // Quale scheda mostrare: quella scelta con un tocco; altrimenti quella del film selezionato (per esempio dal
-    // Calendario); altrimenti "In votazione" se c'è un film aperto, sennò l'archivio.
+    // Quale scheda: quella toccata; altrimenti quella del film selezionato (per esempio dal Calendario);
+    // altrimenti "In votazione" se c'è un film aperto, sennò l'archivio.
     const selected = list.find((x) => x.week.id === state.selectedVoteWeekId);
     let view = state.voteView;
     if (view !== "open" && view !== "archive") {
         view = selected ? (selected.status === "open" ? "open" : "archive") : openList.length ? "open" : "archive";
     }
-    const shown = view === "open" ? openList : archiveList;
     $("vote-view-open").setAttribute("aria-selected", String(view === "open"));
     $("vote-view-archive").setAttribute("aria-selected", String(view === "archive"));
     $("vote-view-archive").textContent = `🔒 Archivio${archiveList.length ? ` (${archiveList.length})` : ""}`;
 
-    if (shown.length === 0) {
-        select.innerHTML = "";
-        select.disabled = true;
-        $("vote-select-wrap").hidden = true;
-        state.selectedVoteWeekId = null;
-        content.innerHTML = view === "open"
-            ? `<p class="py-6 text-center text-xs text-zinc-400">Nessun film in votazione adesso. Il voto si apre all'ora della prossima serata; i film già chiusi sono nell'<strong>Archivio</strong>.</p>`
-            : `<p class="py-6 text-center text-xs text-zinc-400">L'archivio è vuoto: i film finiscono qui quando il loro voto si chiude.</p>`;
+    if (view === "open") {
+        // Un solo film è aperto alla volta: si vota direttamente.
+        if (openList.length === 0) {
+            state.selectedVoteWeekId = null;
+            content.innerHTML = `<p class="py-6 text-center text-xs text-zinc-400">Nessun film in votazione adesso. Il voto si apre all'ora della prossima serata; i film già chiusi sono nell'<strong>Archivio</strong>.</p>`;
+            return;
+        }
+        state.selectedVoteWeekId = openList[0].week.id;
+        renderVotingCard();
         return;
     }
-    $("vote-select-wrap").hidden = false;
-    select.disabled = false;
-    $("vote-select-label").textContent = view === "open" ? "Film in votazione" : "Film dell'archivio (sola lettura)";
 
-    if (!shown.some((x) => x.week.id === state.selectedVoteWeekId)) {
-        state.selectedVoteWeekId = shown[0].week.id;
+    // Archivio: l'elenco dei film chiusi; si tocca un film per vedere le pagelle.
+    if (archiveList.length === 0) {
+        state.selectedVoteWeekId = null;
+        content.innerHTML = `<p class="py-6 text-center text-xs text-zinc-400">L'archivio è vuoto: i film finiscono qui quando il loro voto si chiude.</p>`;
+        return;
     }
-
-    select.innerHTML = shown.map(({ week: w }) => `
-        <option value="${escapeHtml(w.id)}" ${w.id === state.selectedVoteWeekId ? "selected" : ""}>
-            Sett. ${weekNumber(w.id)} (${escapeHtml(weekLabel(w.startDate))}) · ${escapeHtml(w.movieTitle)}
-        </option>`).join("");
-
-    renderVotingCard();
+    if (selected && selected.status !== "open") {
+        renderVotingCard();
+        return;
+    }
+    state.selectedVoteWeekId = null;
+    content.innerHTML = `
+        <div class="space-y-2">
+            ${archiveList.map(({ week: w }) => {
+                const st = weekStats(w.id);
+                return `
+                <button type="button" data-action="vote-pick" data-week="${escapeHtml(w.id)}" class="flex w-full items-center gap-3 rounded-2xl border border-zinc-700/60 bg-zinc-800/60 p-3 text-left transition hover:border-zinc-600">
+                    ${thumbHtml(w)}
+                    <div class="min-w-0 flex-1">
+                        <div class="truncate text-sm font-semibold text-white">${escapeHtml(w.movieTitle)}</div>
+                        <div class="text-[11px] text-zinc-400">Sett. ${weekNumber(w.id)} · ${escapeHtml(weekLabel(w.startDate))}</div>
+                    </div>
+                    <div class="shrink-0 text-right text-xs font-bold text-amber-400">${st.count ? st.avg.toFixed(1) : "—"}</div>
+                </button>`;
+            }).join("")}
+        </div>`;
 }
 
 function renderVotingCard() {
@@ -1273,7 +1283,10 @@ function renderVotingCard() {
             }).join("")}
         </div>`;
 
-    content.innerHTML = header + form + reportCards;
+    const back = voteStatus !== "open"
+        ? `<button type="button" data-action="vote-back" class="text-xs font-semibold text-zinc-400 hover:text-white">← Archivio</button>`
+        : "";
+    content.innerHTML = back + header + form + reportCards;
 
     $("vote-score")?.addEventListener("input", (e) => {
         $("score-display").textContent = parseFloat(e.target.value).toFixed(1);
@@ -2437,6 +2450,16 @@ const actions = {
         state.selectedVoteWeekId = null;
         renderVoting();
     },
+    "vote-pick": (el) => {
+        state.voteView = "archive";
+        state.selectedVoteWeekId = el.dataset.week;
+        renderVoting();
+    },
+    "vote-back": () => {
+        state.voteView = "archive";
+        state.selectedVoteWeekId = null;
+        renderVoting();
+    },
     "mark-seen": (el) => markSeen(el.dataset.week),
     "submit-vote": (el) => submitVote(el.dataset.week),
     "delete-vote": (el) => deleteVote(el.dataset.week, el.dataset.voter),
@@ -2471,11 +2494,6 @@ document.addEventListener("click", (e) => {
 document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape") return;
     document.querySelectorAll(".modal:not([hidden])").forEach((m) => closeModal(m.id));
-});
-
-$("vote-week-select").addEventListener("change", (e) => {
-    state.selectedVoteWeekId = e.target.value;
-    renderVotingCard();
 });
 
 // Scelta la data, se l'ora è vuota propongo le 21:00.
